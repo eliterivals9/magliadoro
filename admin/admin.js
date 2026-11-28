@@ -5059,7 +5059,7 @@ function switchTab(tabId, preserveSelectionMode = false) {
 
     // Sezioni disponibili
     const sections = [
-        'dashboard', 'prodotti', 'ordini', 'lotto', 
+        'dashboard', 'prodotti', 'ordini', 'lotto', 'ordini-singoli', 'clienti',
         'gestione-ordini', 'tracking', 'impostazioni', 'gestione-catalogo', 
         'recensioni', 'coupon', 'fornitura-tornei', 
         'suddivisione-conti', 'performance', 'fornitore', 'strumenti'
@@ -5071,6 +5071,8 @@ function switchTab(tabId, preserveSelectionMode = false) {
         'prodotti': 'Prodotti',
         'ordini': 'Ordini Prodotti',
         'lotto': 'Lotti',
+        'ordini-singoli': 'Ordini Singoli',
+        'clienti': 'Clienti',
         'gestione-ordini': 'Gestione Ordini',
         'tracking': 'Tracking Spedizioni',
         'impostazioni': 'Impostazioni Negozio',
@@ -5107,7 +5109,7 @@ function switchTab(tabId, preserveSelectionMode = false) {
     });
 
     // Aggiorna classi della sidebar principale
-    const sidebarNavIds = ['dashboard', 'prodotti', 'ordini', 'gestione-ordini', 'lotto', 'fornitura-tornei', 'strumenti'];
+    const sidebarNavIds = ['dashboard', 'prodotti', 'ordini', 'gestione-ordini', 'lotto', 'ordini-singoli', 'clienti', 'fornitura-tornei', 'strumenti'];
     sidebarNavIds.forEach(sec => {
         const navEl = document.getElementById(`nav-${sec}`);
         if (navEl) {
@@ -5192,7 +5194,10 @@ function switchTab(tabId, preserveSelectionMode = false) {
     } else if (tabId === 'lotto') {
         if (typeof caricaLotto === 'function') caricaLotto();
         if (typeof caricaCronologiaLotti === 'function') caricaCronologiaLotti();
-    
+    } else if (tabId === 'ordini-singoli') {
+        if (typeof window.caricaSezioneOrdiniSingoli === 'function') window.caricaSezioneOrdiniSingoli();
+    } else if (tabId === 'clienti') {
+        if (typeof window.caricaClientiSingoli === 'function') window.caricaClientiSingoli();
     }
 
     // Chiude sidebar su mobile dopo la selezione
@@ -6689,7 +6694,10 @@ function renderOrdini() {
             const convBadge = isConvenzioneTorneo ? `<span class="px-2 py-0.5 text-[9px] leading-5 font-black rounded-full bg-amber-500/20 text-brand-gold border border-amber-500/40 uppercase tracking-wider font-sans">🏆 Convenzione Torneo</span>` : '';
             const isOffCatalogSale = Boolean(order.is_off_catalog || (Array.isArray(order.carrello) && order.carrello.some(it => it && it.is_off_catalog)) || (order.squadra && String(order.squadra).includes('Fuori Catalogo')));
             const offCatalogBadge = isOffCatalogSale ? `<span class="px-2 py-0.5 text-[9px] leading-5 font-black rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/40 uppercase tracking-wider font-sans">🛍️ Vendita manuale — Fuori catalogo</span>` : '';
-            statusBadgeHTML = `<div class="flex items-center gap-1.5 flex-wrap justify-end">${offCatalogBadge}${excludedBadge}${convBadge}${agreedBadge}<span class="px-2 py-0.5 text-[9px] leading-5 font-bold rounded-full ${statusClass} border uppercase tracking-wider font-sans">${statusLabel}</span></div>`;
+            const singleConvBadge = order.is_converted_to_single
+                ? `<button type="button" onclick="if(typeof window.apriOrdineSingoloCollegato==='function') window.apriOrdineSingoloCollegato(${Number(order.single_order_id) || 0})" class="px-2 py-0.5 text-[9px] leading-5 font-black rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/40 uppercase tracking-wider font-sans cursor-pointer hover:bg-sky-500/30" title="Apri Ordine Singolo collegato">🔁 ${escapeHtml(order.single_order_number || ('SING-' + order.single_order_id))}</button>`
+                : '';
+            statusBadgeHTML = `<div class="flex items-center gap-1.5 flex-wrap justify-end">${singleConvBadge}${offCatalogBadge}${excludedBadge}${convBadge}${agreedBadge}<span class="px-2 py-0.5 text-[9px] leading-5 font-bold rounded-full ${statusClass} border uppercase tracking-wider font-sans">${statusLabel}</span></div>`;
         }
 
         const costoFornitoreEur = order["Costo totale (EUR)"] || order.costo_totale_eur || '';
@@ -13299,7 +13307,10 @@ function renderGestioneOrdini() {
                 <!-- 1. ORDINE -->
                 <td class="px-5 py-4">
                     <div class="flex flex-col">
-                        <span class="text-xs font-bold text-slate-900 font-mono">#${ord.id}</span>
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            <span class="text-xs font-bold text-slate-900 font-mono">#${ord.id}</span>
+                            ${ord.is_converted_to_single ? `<button type="button" onclick="if(typeof window.apriOrdineSingoloCollegato==='function') window.apriOrdineSingoloCollegato(${Number(ord.single_order_id) || 0})" class="px-1.5 py-0.5 rounded bg-sky-100 hover:bg-sky-200 text-sky-800 border border-sky-300 text-[9px] font-black font-mono cursor-pointer" title="Apri Ordine Singolo collegato">🔁 ${escapeHtml(ord.single_order_number || ('SING-' + ord.single_order_id))}</button>` : ''}
+                        </div>
                         <span class="text-[10px] text-slate-400 font-mono">${formattedDate}</span>
                         ${hasConvenzione ? `
                             <div class="mt-1.5 p-2 bg-amber-500/10 border border-amber-500/30 rounded-lg space-y-0.5">
@@ -13359,9 +13370,16 @@ function renderGestioneOrdini() {
                 </td>
                 <!-- 5. AZIONI -->
                 <td class="px-5 py-4 text-right">
-                    <button onclick="apriGestioneOrdineModal(${ord.id})" class="px-3 py-1.5 bg-brand-gold text-slate-950 hover:bg-brand-gold/90 font-bold text-[10px] rounded-lg transition-all shadow-sm">
-                        ⚙️ Gestisci
-                    </button>
+                    <div class="inline-flex items-center gap-1.5 justify-end">
+                        ${!ord.is_converted_to_single ? `
+                            <button type="button" onclick="if(typeof window.apriModalConvertiOrdineSingolo==='function') window.apriModalConvertiOrdineSingolo(${ord.id})" class="px-2.5 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 font-bold text-[10px] rounded-lg transition-all cursor-pointer" title="Converti in Ordine Singolo">
+                                🔁 Singolo
+                            </button>
+                        ` : ''}
+                        <button onclick="apriGestioneOrdineModal(${ord.id})" class="px-3 py-1.5 bg-brand-gold text-slate-950 hover:bg-brand-gold/90 font-bold text-[10px] rounded-lg transition-all shadow-sm cursor-pointer">
+                            ⚙️ Gestisci
+                        </button>
+                    </div>
                 </td>
             </tr>
         `;
@@ -13556,6 +13574,10 @@ async function apriGestioneOrdineModal(id) {
     // Carica lista account registrati e aggiorna box
     await caricaRegisteredAccounts();
     aggiornaBoxAccountAssegnato(ord);
+
+    if (typeof window.aggiornaSlotConversioneOrdineModal === 'function') {
+        window.aggiornaSlotConversioneOrdineModal(ord);
+    }
 
     // Aggiorna box informazioni Coupon se presente
     const couponBox = document.getElementById('gestione-ordine-coupon-box');
@@ -15073,8 +15095,9 @@ window.selectedCatalogProductId = null;
 window.selectedCatalogProduct = null;
 
 window.apriCatalogoPubblicoPerOrdine = async function() {
+    const isCustomTarget = typeof window.__pickerTargetCallback === 'function';
     const orderId = window.currentGestioneOrderId;
-    if (!orderId) {
+    if (!isCustomTarget && !orderId) {
         showToast("Nessun ordine selezionato.", "error");
         return;
     }
@@ -15083,7 +15106,7 @@ window.apriCatalogoPubblicoPerOrdine = async function() {
     const loadingState = document.getElementById('picker-loading-state');
     const gridEl = document.getElementById('picker-prodotti-grid');
 
-    if (orderIdSpan) orderIdSpan.innerText = `#${orderId}`;
+    if (orderIdSpan) orderIdSpan.innerText = isCustomTarget ? (window.__pickerTargetLabel || 'Ordine Singolo') : `#${orderId}`;
     if (modal) modal.classList.remove('hidden');
 
     // Mostra stato di caricamento se i dati non sono ancora pronti
@@ -15135,6 +15158,8 @@ window.apriCatalogoPubblicoPerOrdine = async function() {
 window.chiudiCatalogoPubblicoPerOrdine = function() {
     const modal = document.getElementById('modal-catalogo-ordine-overlay');
     if (modal) modal.classList.add('hidden');
+    window.__pickerTargetCallback = null;
+    window.__pickerTargetLabel = null;
 };
 
 let cachedPickerAccessori = null;
@@ -15545,9 +15570,14 @@ function apriConfigurazioneProdottoPickerAdmin(productId) {
     const btnConferma = document.getElementById('btn-conferma-aggiungi-art-picker');
     const customizationSection = document.getElementById('config-picker-customization-section');
 
+    const isCustomTarget = typeof window.__pickerTargetCallback === 'function';
     const orderId = window.currentGestioneOrderId || '';
-    if (orderIdSpan) orderIdSpan.innerText = `#${orderId}`;
-    if (btnConferma) btnConferma.innerHTML = `<span>➕</span> Aggiungi all'Ordine #${orderId}`;
+    if (orderIdSpan) orderIdSpan.innerText = isCustomTarget ? (window.__pickerTargetLabel || 'Ordine Singolo') : `#${orderId}`;
+    if (btnConferma) {
+        btnConferma.innerHTML = isCustomTarget
+            ? `<span>➕</span> Aggiungi all'Ordine Singolo`
+            : `<span>➕</span> Aggiungi all'Ordine #${orderId}`;
+    }
 
     // Popola dettagli prodotto
     const imgEl = document.getElementById('config-picker-img');
@@ -15672,8 +15702,9 @@ async function confermaAggiungiProdottoPickerAdmin(e) {
         showToast("Nessun articolo selezionato.", "error");
         return;
     }
+    const isCustomTarget = typeof window.__pickerTargetCallback === 'function';
     const orderId = window.currentGestioneOrderId;
-    if (!orderId) {
+    if (!isCustomTarget && !orderId) {
         showToast("Nessun ordine selezionato.", "error");
         return;
     }
@@ -15751,6 +15782,24 @@ async function confermaAggiungiProdottoPickerAdmin(e) {
         patches: patchScelta ? [patchScelta] : [],
         imgUrl: cleanImg || ''
     };
+
+    if (isCustomTarget) {
+        try {
+            const cb = window.__pickerTargetCallback;
+            chiudiModalConfigurazionePickerAdmin();
+            chiudiCatalogoPubblicoPerOrdine();
+            await cb(itemPayload);
+            showToast(`Articolo "${itemPayload.squadra}" aggiunto all'Ordine Singolo!`, "success");
+        } catch (cbErr) {
+            showToast(`Errore aggiunta articolo: ${cbErr.message}`, "error");
+        } finally {
+            if (btnConferma) {
+                btnConferma.disabled = false;
+                btnConferma.innerHTML = `<span>➕</span> Aggiungi all'Ordine Singolo`;
+            }
+        }
+        return;
+    }
 
     if (btnConferma) {
         btnConferma.disabled = true;

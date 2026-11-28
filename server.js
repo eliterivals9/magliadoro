@@ -1,4 +1,5 @@
 import { setupItemEndpoints } from './order_items_controller.js';
+import { setupSingleOrderEndpoints } from './single_orders_controller.js';
 import express from 'express';
 import compression from 'compression';
 import path from 'path';
@@ -3847,13 +3848,16 @@ async function handleDownloadExcelLotto(req, res, targetLottoId) {
 // Lazy initialization of the Supabase client to prevent startup crash if keys are missing
 let supabaseClient = null;
 let supabaseAdminClient = null;
+let supabaseServiceRoleClient = null;
 let supabaseTestOverrides = null;
+let singleOrderController = null;
 
 function __setSupabaseTestClients(overrides = null) {
   supabaseTestOverrides = overrides;
   if (!overrides) {
     supabaseClient = null;
     supabaseAdminClient = null;
+    supabaseServiceRoleClient = null;
   }
 }
 
@@ -3908,6 +3912,35 @@ function getSupabaseAdminClient() {
   } catch (err) {
     console.warn("⚠️ Information: Supabase admin client initialization fallback:", err.message);
     return getSupabaseClient();
+  }
+}
+
+function getServiceRoleOnlySupabaseClient() {
+  if (supabaseTestOverrides && 'serviceRoleClient' in supabaseTestOverrides) {
+    return supabaseTestOverrides.serviceRoleClient;
+  }
+  if (supabaseTestOverrides && 'adminClient' in supabaseTestOverrides) {
+    return supabaseTestOverrides.adminClient;
+  }
+  if (supabaseServiceRoleClient) return supabaseServiceRoleClient;
+
+  const supabaseUrl = process.env.SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY && process.env.SUPABASE_SERVICE_ROLE_KEY.trim();
+  if (!supabaseUrl || !serviceKey) {
+    return null;
+  }
+
+  try {
+    supabaseServiceRoleClient = createClient(supabaseUrl, serviceKey, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false
+      }
+    });
+    return supabaseServiceRoleClient;
+  } catch (err) {
+    console.warn("⚠️ Errore inizializzazione getServiceRoleOnlySupabaseClient:", err.message);
+    return null;
   }
 }
 
@@ -12931,7 +12964,10 @@ app.get('/api/orders', adminAuthMiddleware, async (req, res) => {
     } catch (lottoErr) {
       console.warn("⚠️ Avviso durante il ricalcolo del lotto in GET /api/orders:", lottoErr.message);
     }
-    const orders = await getDbOrders();
+    const rawOrders = await getDbOrders();
+    const orders = singleOrderController && typeof singleOrderController.attachSingleOrderLinks === 'function'
+      ? await singleOrderController.attachSingleOrderLinks(rawOrders)
+      : rawOrders;
     // Determina dinamicamente le chiavi archiviate dalle proprietà degli ordini, con fallback locale
     let archivedKeys = orders.filter(o => o.is_archived === true).map(o => o.data);
     if (archivedKeys.length === 0) {
@@ -22015,7 +22051,10 @@ function compileCRMClienti(mergedOrders) {
 // 1. GET /api/admin/gestione-ordini
 app.get('/api/admin/gestione-ordini', adminAuthMiddleware, async (req, res) => {
   try {
-    const mergedOrders = await getDbOrdersMerged();
+    const rawMergedOrders = await getDbOrdersMerged();
+    const mergedOrders = singleOrderController && typeof singleOrderController.attachSingleOrderLinks === 'function'
+      ? await singleOrderController.attachSingleOrderLinks(rawMergedOrders)
+      : rawMergedOrders;
     return res.json({ success: true, orders: mergedOrders });
   } catch (err) {
     console.error("⚠️ Errore GET /api/admin/gestione-ordini:", err.message);
@@ -22595,6 +22634,29 @@ setupItemEndpoints(app, {
   LOCAL_ORDERS_FILE,
   recalculateCurrentLotto,
   ricostruisciCarrelloDaStringhe
+});
+
+singleOrderController = setupSingleOrderEndpoints(app, {
+  adminAuthMiddleware,
+  getServiceRoleOnlySupabaseClient,
+  getDbOrdersMerged,
+  getDbLotti,
+  resolveSupplierForLottoId,
+  getSettings,
+  getLocalAccessories,
+  getLocalProducts,
+  getAllProductsFromSupabase,
+  resolveSupplierBasePrice,
+  calculateSupplierProductCost,
+  getSupplierShippingTotalAndUnit,
+  getItemShippingMultiplier,
+  getLiveOrSettingsExchangeRate,
+  convertUsdToEur,
+  isTechnicalShippingOrServiceLine,
+  ricostruisciCarrelloDaStringhe,
+  normalizzaStatoPagamento,
+  parseFlexibleDecimal,
+  getLocalOrders
 });
 
 // Helper di tracciamento per i Lotti (Tracking Lotto)

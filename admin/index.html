@@ -170,6 +170,18 @@
                     <span>Lotti</span>
                 </span>
             </a>
+            <a href="#" onclick="switchTab('ordini-singoli')" id="nav-ordini-singoli" class="nav-item flex items-center justify-between px-3.5 py-2 rounded-lg text-xs font-semibold transition-all duration-200 text-slate-400 hover:text-white hover:bg-slate-800/40 border-l-4 border-transparent">
+                <span class="flex items-center gap-2">
+                    <span class="w-5 text-center flex-shrink-0">🧾</span>
+                    <span>Ordini Singoli</span>
+                </span>
+            </a>
+            <a href="#" onclick="switchTab('clienti')" id="nav-clienti" class="nav-item flex items-center justify-between px-3.5 py-2 rounded-lg text-xs font-semibold transition-all duration-200 text-slate-400 hover:text-white hover:bg-slate-800/40 border-l-4 border-transparent">
+                <span class="flex items-center gap-2">
+                    <span class="w-5 text-center flex-shrink-0">👥</span>
+                    <span>Clienti</span>
+                </span>
+            </a>
             
             <a href="#" onclick="switchTab('fornitura-tornei')" id="nav-fornitura-tornei" class="nav-item flex items-center justify-between px-3.5 py-2 rounded-lg text-xs font-semibold transition-all duration-200 text-slate-400 hover:text-white hover:bg-slate-800/40 border-l-4 border-transparent">
                 <span class="flex items-center gap-2">
@@ -839,6 +851,322 @@
                                             <span class="text-3xl animate-spin">🔄</span>
                                             <p>Caricamento dati ordini in corso...</p>
                                         </div>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- SECTION: ORDINI SINGOLI (INDEPENDENT SINGLE ORDERS & CONVERTED LOT ORDERS) -->
+            <section id="section-ordini-singoli" class="tab-content hidden space-y-6">
+                <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-slate-200 pb-5">
+                    <div>
+                        <h2 class="text-xl font-black text-slate-900 flex items-center gap-2">
+                            <span>🧾</span> Ordini Singoli
+                        </h2>
+                        <p class="text-xs text-slate-500 mt-1">Gestisci gli ordini singoli convertiti dai lotti e gli ordini manuali (WhatsApp, Instagram, diretti) con tracking e numerazione <span class="font-mono font-bold text-slate-700">SING-xxxxx</span> indipendenti.</p>
+                    </div>
+                    <div class="flex flex-wrap gap-2">
+                        <button type="button" onclick="caricaSezioneOrdiniSingoli()" class="px-3.5 py-2 text-xs font-bold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition-all flex items-center gap-1.5 cursor-pointer">
+                            <span>🔄</span> Aggiorna
+                        </button>
+                        <button type="button" onclick="apriModalOrdineSingolo()" class="px-4 py-2 text-xs font-extrabold rounded-xl bg-brand-gold hover:bg-brand-goldHover text-slate-950 shadow-md shadow-brand-gold/15 transition-all flex items-center gap-1.5 cursor-pointer">
+                            <span>➕</span> Nuovo Ordine Singolo
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Alert di configurazione (se service key o migrazione estensione mancanti) -->
+                <div id="single-orders-system-alert" class="hidden bg-amber-50 border border-amber-300 text-amber-950 rounded-2xl p-4 text-xs flex items-start gap-3">
+                    <span class="text-lg leading-none">⚠️</span>
+                    <div id="single-orders-system-alert-text" class="space-y-1 font-medium"></div>
+                </div>
+
+                <!-- Statistiche Esclusive Ordini Singoli (Dark Luxury) -->
+                <div id="single-orders-stats-panel" class="bg-[#111111] border border-brand-gold/30 rounded-3xl p-5 shadow-xl space-y-4 text-white">
+                    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-white/10 pb-3.5">
+                        <div>
+                            <h3 class="text-sm font-black text-white flex items-center gap-2 tracking-wide">
+                                <span class="text-brand-gold">📊</span> Statistiche Ordini Singoli
+                            </h3>
+                            <p class="text-[11px] text-white/60 mt-0.5">Metriche calcolate esclusivamente sui record di <span class="font-mono text-brand-gold/90">public.single_orders</span> (ordini manuali e convertiti inclusi nei totali).</p>
+                        </div>
+                        <span id="so-stats-scope-badge" class="inline-flex items-center px-3 py-1 rounded-lg bg-[#0B0B0B] text-brand-gold border border-brand-gold/30 text-[10px] font-mono font-bold">
+                            0 attivi • 0 esclusi
+                        </span>
+                    </div>
+
+                    <!-- Riga Superiore: 4 KPI Principali -->
+                    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+                        <div class="p-4 rounded-2xl bg-[#0B0B0B] border border-white/10 space-y-1.5">
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-white/60 block">Totale Ordini Singoli</span>
+                            <div class="flex items-baseline justify-between gap-2">
+                                <span id="so-stat-total-count" class="text-2xl font-black text-white font-mono tabular-nums">0</span>
+                                <span id="so-stat-active-pill" class="text-[10px] font-bold px-2 py-0.5 rounded bg-white/10 text-white/80 font-mono">0 attivi</span>
+                            </div>
+                            <span id="so-stat-total-sub" class="text-[11px] text-white/55 font-mono block">0 annullati • 0 rimborsi</span>
+                        </div>
+
+                        <div class="p-4 rounded-2xl bg-[#0B0B0B] border border-brand-gold/40 space-y-1.5">
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-brand-gold block">Fatturato Ordini Singoli</span>
+                            <div class="flex items-baseline justify-between gap-2">
+                                <span id="so-stat-revenue" class="text-2xl font-black text-brand-gold font-mono tabular-nums">€0,00</span>
+                            </div>
+                            <span id="so-stat-revenue-sub" class="text-[11px] text-white/65 font-mono block">Incassato: €0,00 • Da incassare: €0,00</span>
+                        </div>
+
+                        <div class="p-4 rounded-2xl bg-[#0B0B0B] border border-white/10 space-y-1.5">
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-white/60 block">Costi Totali</span>
+                            <div class="flex items-baseline justify-between gap-2">
+                                <span id="so-stat-costs" class="text-2xl font-black text-slate-100 font-mono tabular-nums">€0,00</span>
+                            </div>
+                            <span id="so-stat-costs-sub" class="text-[11px] text-white/55 font-mono block">Somma costi effettivi in EUR</span>
+                        </div>
+
+                        <div class="p-4 rounded-2xl bg-[#0B0B0B] border border-emerald-500/35 space-y-1.5">
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-emerald-400 block">Profitto Totale</span>
+                            <div class="flex items-baseline justify-between gap-2">
+                                <span id="so-stat-profit" class="text-2xl font-black text-emerald-400 font-mono tabular-nums">€0,00</span>
+                                <span id="so-stat-margin-badge" class="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-950/70 text-emerald-300 border border-emerald-500/30 font-mono">0,0%</span>
+                            </div>
+                            <span id="so-stat-profit-sub" class="text-[11px] text-white/60 font-mono block">Margine medio su ordini validi</span>
+                        </div>
+                    </div>
+
+                    <!-- Riga Inferiore: Distribuzione Stato Ordine, Stato Pagamento, Provenienza -->
+                    <div class="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
+                        <!-- Card 1: Distribuzione per Stato Ordine -->
+                        <div class="p-4 rounded-2xl bg-[#0B0B0B] border border-white/10 space-y-3">
+                            <div class="flex items-center justify-between border-b border-white/10 pb-2">
+                                <h4 class="text-[11px] font-black uppercase tracking-wider text-brand-gold">Stato Ordine</h4>
+                                <div class="flex items-center gap-1.5 text-[10px] font-mono">
+                                    <span class="px-2 py-0.5 rounded bg-amber-950/60 text-amber-300 border border-amber-500/30">Prep: <strong id="so-stat-status-prep">0</strong></span>
+                                    <span class="px-2 py-0.5 rounded bg-emerald-950/60 text-emerald-300 border border-emerald-500/30">Sped/Compl: <strong id="so-stat-status-shipped">0</strong></span>
+                                </div>
+                            </div>
+                            <div id="so-stat-order-status-list" class="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+                                <div class="flex items-center justify-between text-white/75"><span>In attesa conf.</span><strong id="so-stat-st-attesa" class="font-mono text-amber-300">0</strong></div>
+                                <div class="flex items-center justify-between text-white/75"><span>In preparazione</span><strong id="so-stat-st-preparazione" class="font-mono text-white">0</strong></div>
+                                <div class="flex items-center justify-between text-white/75"><span>Ord. fornitore</span><strong id="so-stat-st-fornitore" class="font-mono text-indigo-300">0</strong></div>
+                                <div class="flex items-center justify-between text-white/75"><span>Spedito</span><strong id="so-stat-st-spedito" class="font-mono text-sky-300">0</strong></div>
+                                <div class="flex items-center justify-between text-white/75"><span>Consegnato</span><strong id="so-stat-st-consegnato" class="font-mono text-emerald-400">0</strong></div>
+                                <div class="flex items-center justify-between text-white/75"><span>Annullato</span><strong id="so-stat-st-annullato" class="font-mono text-rose-400">0</strong></div>
+                            </div>
+                            <div id="so-stat-order-status-extra" class="hidden pt-1 border-t border-white/10 text-[11px] text-white/65 space-y-1"></div>
+                        </div>
+
+                        <!-- Card 2: Distribuzione per Stato Pagamento -->
+                        <div class="p-4 rounded-2xl bg-[#0B0B0B] border border-white/10 space-y-3">
+                            <div class="flex items-center justify-between border-b border-white/10 pb-2">
+                                <h4 class="text-[11px] font-black uppercase tracking-wider text-brand-gold">Stato Pagamento</h4>
+                                <span class="text-[10px] text-white/50 font-mono">Valori su ordini non annullati</span>
+                            </div>
+                            <div class="space-y-2 text-xs">
+                                <div class="flex items-center justify-between p-2 rounded-xl bg-emerald-950/30 border border-emerald-500/25">
+                                    <span class="font-semibold text-emerald-300">Pagati</span>
+                                    <div class="text-right font-mono">
+                                        <strong id="so-stat-pay-paid-count" class="text-white">0</strong>
+                                        <span class="text-white/40 mx-1">•</span>
+                                        <span id="so-stat-pay-paid-eur" class="font-bold text-emerald-400">€0,00</span>
+                                    </div>
+                                </div>
+                                <div class="flex items-center justify-between p-2 rounded-xl bg-amber-950/30 border border-amber-500/25">
+                                    <span class="font-semibold text-amber-300">In attesa di pagamento</span>
+                                    <div class="text-right font-mono">
+                                        <strong id="so-stat-pay-pending-count" class="text-white">0</strong>
+                                        <span class="text-white/40 mx-1">•</span>
+                                        <span id="so-stat-pay-pending-eur" class="font-bold text-amber-300">€0,00</span>
+                                    </div>
+                                </div>
+                                <div class="flex items-center justify-between p-2 rounded-xl bg-rose-950/30 border border-rose-500/25">
+                                    <span class="font-semibold text-rose-300">Rimborsi</span>
+                                    <div class="text-right font-mono">
+                                        <strong id="so-stat-pay-refund-count" class="text-white">0</strong>
+                                        <span class="text-white/40 mx-1">•</span>
+                                        <span id="so-stat-pay-refund-eur" class="font-bold text-rose-400">€0,00</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Card 3: Distinzione per Origine (Tutti inclusi nei totali) -->
+                        <div class="p-4 rounded-2xl bg-[#0B0B0B] border border-white/10 space-y-3">
+                            <div class="flex items-center justify-between border-b border-white/10 pb-2">
+                                <h4 class="text-[11px] font-black uppercase tracking-wider text-brand-gold">Provenienza Ordini</h4>
+                                <span class="text-[10px] text-white/50 font-mono">Entrambi inclusi nei totali</span>
+                            </div>
+                            <div class="space-y-2 text-xs">
+                                <div class="p-2.5 rounded-xl bg-[#161616] border border-sky-500/30 flex items-center justify-between gap-2">
+                                    <div>
+                                        <span class="font-bold text-sky-300 block">🔁 Convertiti da Lotto</span>
+                                        <span id="so-stat-orig-conv-sub" class="text-[10px] text-white/55 font-mono">0 totali • Profitto: €0,00</span>
+                                    </div>
+                                    <div class="text-right font-mono">
+                                        <span id="so-stat-orig-conv-count" class="text-sm font-black text-white block">0 ord.</span>
+                                        <span id="so-stat-orig-conv-rev" class="text-[11px] font-bold text-brand-gold">€0,00</span>
+                                    </div>
+                                </div>
+                                <div class="p-2.5 rounded-xl bg-[#161616] border border-amber-500/30 flex items-center justify-between gap-2">
+                                    <div>
+                                        <span class="font-bold text-amber-300 block">✍️ Inseriti Manualmente</span>
+                                        <span id="so-stat-orig-manual-sub" class="text-[10px] text-white/55 font-mono">0 totali • Profitto: €0,00</span>
+                                    </div>
+                                    <div class="text-right font-mono">
+                                        <span id="so-stat-orig-manual-count" class="text-sm font-black text-white block">0 ord.</span>
+                                        <span id="so-stat-orig-manual-rev" class="text-[11px] font-bold text-brand-gold">€0,00</span>
+                                    </div>
+                                </div>
+                                <div id="so-stat-orig-site-row" class="hidden p-2.5 rounded-xl bg-[#161616] border border-emerald-500/30 flex items-center justify-between gap-2">
+                                    <div>
+                                        <span class="font-bold text-emerald-300 block">🌐 Sito</span>
+                                        <span id="so-stat-orig-site-sub" class="text-[10px] text-white/55 font-mono">0 totali • Profitto: €0,00</span>
+                                    </div>
+                                    <div class="text-right font-mono">
+                                        <span id="so-stat-orig-site-count" class="text-sm font-black text-white block">0 ord.</span>
+                                        <span id="so-stat-orig-site-rev" class="text-[11px] font-bold text-brand-gold">€0,00</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Filtri e Ricerca Ordini Singoli -->
+                <div class="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-sm">
+                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-3">
+                        <div class="lg:col-span-2 relative">
+                            <span class="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400">🔍</span>
+                            <input type="text" id="single-orders-search" oninput="renderOrdiniSingoli()" placeholder="Cerca SING-xxxxx, cliente, telefono, @instagram, tracking, #ID..." class="w-full pl-9 pr-4 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-brand-gold font-medium">
+                        </div>
+                        <div>
+                            <select id="single-orders-filter-origine" onchange="renderOrdiniSingoli()" class="w-full px-3 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-brand-gold font-semibold text-slate-700">
+                                <option value="ALL">Tutte le Origini</option>
+                                <option value="LOTTO_CONVERTITO">Convertiti da Lotto</option>
+                                <option value="MANUALE">Manuali</option>
+                                <option value="SITO">Sito</option>
+                            </select>
+                        </div>
+                        <div>
+                            <select id="single-orders-filter-stato" onchange="renderOrdiniSingoli()" class="w-full px-3 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-brand-gold font-semibold text-slate-700">
+                                <option value="all">Tutti gli Stati Ordine</option>
+                                <option value="In attesa di conferma">In attesa di conferma</option>
+                                <option value="In preparazione">In preparazione</option>
+                                <option value="Ordinato al fornitore">Ordinato al fornitore</option>
+                                <option value="Spedito">Spedito</option>
+                                <option value="Consegnato">Consegnato</option>
+                                <option value="Annullato">Annullato</option>
+                            </select>
+                        </div>
+                        <div>
+                            <select id="single-orders-filter-pagamento" onchange="renderOrdiniSingoli()" class="w-full px-3 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-brand-gold font-semibold text-slate-700">
+                                <option value="all">Tutti i Pagamenti</option>
+                                <option value="Da pagare">Da pagare</option>
+                                <option value="Pagato">Pagato</option>
+                                <option value="Rimborso">Rimborso</option>
+                            </select>
+                        </div>
+                        <div>
+                            <select id="single-orders-filter-fornitore" onchange="renderOrdiniSingoli()" class="w-full px-3 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-brand-gold font-semibold text-slate-700">
+                                <option value="all">Tutti i Fornitori</option>
+                                <option value="1">Fornitore F1</option>
+                                <option value="2">Fornitore F2</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Tabella Ordini Singoli -->
+                <div class="bg-white border border-slate-200/80 rounded-3xl shadow-sm overflow-hidden">
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left border-collapse">
+                            <thead>
+                                <tr class="bg-slate-50/80 border-b border-slate-200 text-slate-500 text-[10px] font-bold uppercase tracking-wider">
+                                    <th class="px-5 py-4">Numero &amp; Origine</th>
+                                    <th class="px-5 py-4">Cliente &amp; Destinazione</th>
+                                    <th class="px-5 py-4">Articoli &amp; Fornitore</th>
+                                    <th class="px-5 py-4">Economico</th>
+                                    <th class="px-5 py-4">Stato &amp; Tracking</th>
+                                    <th class="px-5 py-4 text-right">Azioni</th>
+                                </tr>
+                            </thead>
+                            <tbody id="single-orders-table-body" class="divide-y divide-slate-100 text-sm">
+                                <tr>
+                                    <td colspan="6" class="px-5 py-12 text-center text-slate-400 text-xs">
+                                        Caricamento ordini singoli in corso...
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- SECTION: CLIENTI (RUBRICA ANAGRAFICA ORDINI SINGOLI) -->
+            <section id="section-clienti" class="tab-content hidden space-y-6">
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 pb-5">
+                    <div>
+                        <h2 class="text-xl font-black text-slate-900 flex items-center gap-2">
+                            <span>👥</span> Clienti (Rubrica Ordini Singoli)
+                        </h2>
+                        <p class="text-xs text-slate-500 mt-1">Anagrafica completa con indirizzo, CAP, città, provincia, handle Instagram, note e storico degli ordini singoli.</p>
+                    </div>
+                    <div class="flex flex-wrap gap-2">
+                        <button type="button" onclick="caricaClientiSingoli()" class="px-3.5 py-2 text-xs font-bold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition-all flex items-center gap-1.5 cursor-pointer">
+                            <span>🔄</span> Aggiorna
+                        </button>
+                        <button type="button" onclick="apriModalCliente()" class="px-4 py-2 text-xs font-extrabold rounded-xl bg-brand-gold hover:bg-brand-goldHover text-slate-950 shadow-md shadow-brand-gold/15 transition-all flex items-center gap-1.5 cursor-pointer">
+                            <span>➕</span> Nuovo Cliente
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Alert di configurazione -->
+                <div id="clients-system-alert" class="hidden bg-amber-50 border border-amber-300 text-amber-950 rounded-2xl p-4 text-xs flex items-start gap-3">
+                    <span class="text-lg leading-none">⚠️</span>
+                    <div id="clients-system-alert-text" class="space-y-1 font-medium"></div>
+                </div>
+
+                <!-- KPI & Ricerca Clienti -->
+                <div class="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                    <div class="relative flex-1 max-w-xl">
+                        <span class="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400">🔍</span>
+                        <input type="text" id="clients-search" oninput="renderClientiSingoli()" placeholder="Cerca cliente per nome, cognome, telefono, @instagram o città..." class="w-full pl-9 pr-4 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-brand-gold font-medium">
+                    </div>
+                    <div class="flex flex-wrap items-center gap-3 text-xs">
+                        <div class="px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200">
+                            <span class="text-slate-500 font-semibold">Clienti:</span>
+                            <strong id="clients-kpi-total" class="text-slate-900 font-mono ml-1">0</strong>
+                        </div>
+                        <div class="px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200">
+                            <span class="text-slate-500 font-semibold">Con Ordini:</span>
+                            <strong id="clients-kpi-active" class="text-slate-900 font-mono ml-1">0</strong>
+                        </div>
+                        <div class="px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200">
+                            <span class="text-emerald-800 font-semibold">Spesa Cumulativa:</span>
+                            <strong id="clients-kpi-spent" class="text-emerald-900 font-mono ml-1">€0,00</strong>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Tabella Clienti -->
+                <div class="bg-white border border-slate-200/80 rounded-3xl shadow-sm overflow-hidden">
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left border-collapse">
+                            <thead>
+                                <tr class="bg-slate-50/80 border-b border-slate-200 text-slate-500 text-[10px] font-bold uppercase tracking-wider">
+                                    <th class="px-5 py-4">Cliente</th>
+                                    <th class="px-5 py-4">Contatti &amp; Instagram</th>
+                                    <th class="px-5 py-4">Indirizzo Spedizione</th>
+                                    <th class="px-5 py-4">Ordini Singoli</th>
+                                    <th class="px-5 py-4 text-right">Azioni</th>
+                                </tr>
+                            </thead>
+                            <tbody id="clients-table-body" class="divide-y divide-slate-100 text-sm">
+                                <tr>
+                                    <td colspan="5" class="px-5 py-12 text-center text-slate-400 text-xs">
+                                        Caricamento rubrica clienti in corso...
                                     </td>
                                 </tr>
                             </tbody>
@@ -4718,13 +5046,20 @@
             </div>
 
             <!-- Modal Footer -->
-            <div class="px-6 py-4 border-t border-[rgba(255,255,255,0.08)] bg-[#0B0B0B] flex justify-end gap-3 flex-shrink-0">
-                <button onclick="closeGestioneOrdineModal()" class="px-5 py-2.5 bg-[#111111] hover:bg-[#0B0B0B] text-white border border-[rgba(255,255,255,0.08)] font-bold text-xs rounded-xl transition-all">
-                    Annulla
-                </button>
-                <button onclick="salvaTuttiModificheOrdine()" class="px-5 py-2.5 bg-brand-gold hover:bg-brand-goldHover text-white font-bold text-xs rounded-xl transition-all shadow-md flex items-center gap-1.5">
-                    <span>💾</span> Salva Ordine
-                </button>
+            <div class="px-6 py-4 border-t border-[rgba(255,255,255,0.08)] bg-[#0B0B0B] flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
+                <div id="gestione-ordine-single-conversion-slot" class="flex items-center gap-2">
+                    <button type="button" id="btn-gestione-ordine-converti-singolo" onclick="apriModalConvertiOrdineSingolo(window.currentGestioneOrderId)" class="px-4 py-2.5 bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/40 font-extrabold text-xs rounded-xl transition-all flex items-center gap-1.5 cursor-pointer">
+                        <span>🔁</span> Converti in Ordine Singolo
+                    </button>
+                </div>
+                <div class="flex items-center gap-3">
+                    <button onclick="closeGestioneOrdineModal()" class="px-5 py-2.5 bg-[#111111] hover:bg-[#0B0B0B] text-white border border-[rgba(255,255,255,0.08)] font-bold text-xs rounded-xl transition-all">
+                        Annulla
+                    </button>
+                    <button onclick="salvaTuttiModificheOrdine()" class="px-5 py-2.5 bg-brand-gold hover:bg-brand-goldHover text-white font-bold text-xs rounded-xl transition-all shadow-md flex items-center gap-1.5">
+                        <span>💾</span> Salva Ordine
+                    </button>
+                </div>
             </div>
         </div>
     </div>
@@ -7778,9 +8113,304 @@
         </div>
     </div>
 
+    <!-- MODAL: CREA / MODIFICA ORDINE SINGOLO -->
+    <div id="modal-ordine-singolo" class="fixed inset-0 z-[55] flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-sm hidden">
+        <div class="bg-[#111111] border border-white/10 rounded-3xl w-full max-w-7xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden text-white">
+            <div class="px-6 py-4 border-b border-white/10 bg-[#0B0B0B] flex items-center justify-between shrink-0">
+                <div>
+                    <h3 id="modal-so-title" class="text-base font-black text-white flex items-center gap-2">
+                        <span>🧾</span> Nuovo Ordine Singolo
+                    </h3>
+                    <p id="modal-so-subtitle" class="text-[11px] text-white/60 mt-0.5">Numero progressivo SING-xxxxx generato automaticamente su Supabase.</p>
+                </div>
+                <button type="button" onclick="chiudiModalOrdineSingolo()" class="w-8 h-8 rounded-full bg-white/5 hover:bg-white/15 text-white border border-white/10 font-bold flex items-center justify-center cursor-pointer">✕</button>
+            </div>
+
+            <div class="flex-1 overflow-y-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-5">
+                <!-- Colonna Sinistra: Cliente, Indirizzo, Stato & Tracking -->
+                <div class="lg:col-span-5 space-y-4">
+                    <div class="bg-[#0B0B0B] border border-white/10 rounded-2xl p-4 space-y-3">
+                        <div class="flex items-center justify-between border-b border-white/10 pb-2">
+                            <h4 class="text-xs font-black uppercase tracking-wider text-brand-gold">Cliente &amp; Destinazione</h4>
+                            <span id="so-origin-badge" class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-sky-950/60 text-sky-300 border border-sky-500/30">MANUALE</span>
+                        </div>
+                        <div>
+                            <label class="text-[10px] font-bold text-white/60 uppercase block mb-1">Collega Cliente Esistente (Opzionale)</label>
+                            <select id="so-client-select" onchange="onSelectClienteOrdineSingolo()" class="w-full px-3 py-2 text-xs bg-[#161616] border border-white/10 rounded-xl text-white focus:outline-none focus:border-brand-gold">
+                                <option value="">-- Nessuno / Inserimento manuale --</option>
+                            </select>
+                        </div>
+                        <div id="so-create-client-wrap" class="flex items-center gap-2 pt-0.5">
+                            <input type="checkbox" id="so-create-client" class="w-4 h-4 rounded border-white/20 bg-[#161616] text-brand-gold cursor-pointer">
+                            <label for="so-create-client" class="text-[11px] font-semibold text-white/80 cursor-pointer select-none">Salva anche come nuovo cliente in Rubrica Clienti</label>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                            <div>
+                                <label class="text-[10px] font-bold text-white/60 block mb-1">Nome *</label>
+                                <input type="text" id="so-cliente-nome" placeholder="Es. Marco" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white focus:outline-none focus:border-brand-gold">
+                            </div>
+                            <div>
+                                <label class="text-[10px] font-bold text-white/60 block mb-1">Cognome</label>
+                                <input type="text" id="so-cliente-cognome" placeholder="Es. Rossi" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white focus:outline-none focus:border-brand-gold">
+                            </div>
+                            <div>
+                                <label class="text-[10px] font-bold text-white/60 block mb-1">Telefono / WhatsApp</label>
+                                <input type="text" id="so-cliente-telefono" placeholder="Es. 3401234567" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white font-mono focus:outline-none focus:border-brand-gold">
+                            </div>
+                            <div>
+                                <label class="text-[10px] font-bold text-white/60 block mb-1">Instagram</label>
+                                <input type="text" id="so-instagram" placeholder="@username" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white focus:outline-none focus:border-brand-gold">
+                            </div>
+                        </div>
+                        <div class="text-xs space-y-2.5">
+                            <div>
+                                <label class="text-[10px] font-bold text-white/60 block mb-1">Indirizzo</label>
+                                <input type="text" id="so-indirizzo" placeholder="Via Roma 10" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white focus:outline-none focus:border-brand-gold">
+                            </div>
+                            <div class="grid grid-cols-3 gap-2">
+                                <div>
+                                    <label class="text-[10px] font-bold text-white/60 block mb-1">CAP</label>
+                                    <input type="text" id="so-cap" placeholder="20100" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white font-mono focus:outline-none focus:border-brand-gold">
+                                </div>
+                                <div>
+                                    <label class="text-[10px] font-bold text-white/60 block mb-1">Città</label>
+                                    <input type="text" id="so-citta" placeholder="Milano" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white focus:outline-none focus:border-brand-gold">
+                                </div>
+                                <div>
+                                    <label class="text-[10px] font-bold text-white/60 block mb-1">Prov.</label>
+                                    <input type="text" id="so-provincia" placeholder="MI" maxlength="10" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white uppercase font-mono focus:outline-none focus:border-brand-gold">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="bg-[#0B0B0B] border border-white/10 rounded-2xl p-4 space-y-3 text-xs">
+                        <h4 class="text-xs font-black uppercase tracking-wider text-white border-b border-white/10 pb-2">Stato, Fornitore &amp; Tracking Individuale</h4>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <div>
+                                <label class="text-[10px] font-bold text-white/60 block mb-1">Stato Ordine</label>
+                                <select id="so-stato-ordine" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white font-bold focus:outline-none focus:border-brand-gold">
+                                    <option value="In attesa di conferma">In attesa di conferma</option>
+                                    <option value="In preparazione" selected>In preparazione</option>
+                                    <option value="Ordinato al fornitore">Ordinato al fornitore</option>
+                                    <option value="Spedito">Spedito</option>
+                                    <option value="Consegnato">Consegnato</option>
+                                    <option value="Annullato">Annullato</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="text-[10px] font-bold text-white/60 block mb-1">Stato Pagamento</label>
+                                <select id="so-stato-pagamento" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white font-bold focus:outline-none focus:border-brand-gold">
+                                    <option value="Da pagare">Da pagare</option>
+                                    <option value="Pagato">Pagato</option>
+                                    <option value="Rimborso">Rimborso</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="text-[10px] font-bold text-white/60 block mb-1">Fornitore</label>
+                                <select id="so-fornitore-id" onchange="ricalcolaEconomicoOrdineSingolo()" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white font-bold focus:outline-none focus:border-brand-gold">
+                                    <option value="1">Fornitore 1 (Standard)</option>
+                                    <option value="2">Fornitore 2</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="text-[10px] font-bold text-white/60 block mb-1">Data Ordine</label>
+                                <input type="datetime-local" id="so-data-ordine" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white font-mono focus:outline-none focus:border-brand-gold">
+                            </div>
+                            <div>
+                                <label class="text-[10px] font-bold text-white/60 block mb-1">Corriere Tracking</label>
+                                <input type="text" id="so-tracking-carrier" placeholder="Es. Poste / DHL / 17Track" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white focus:outline-none focus:border-brand-gold">
+                            </div>
+                            <div>
+                                <label class="text-[10px] font-bold text-white/60 block mb-1">Codice Tracking</label>
+                                <input type="text" id="so-tracking-code" placeholder="Codice tracciamento..." class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white font-mono focus:outline-none focus:border-brand-gold">
+                            </div>
+                        </div>
+                        <div>
+                            <label class="text-[10px] font-bold text-white/60 block mb-1">Note Interne</label>
+                            <textarea id="so-note-interne" rows="2" placeholder="Canale acquisizione, dettagli spedizione, note staff..." class="w-full p-2.5 bg-[#161616] border border-white/10 rounded-xl text-white focus:outline-none focus:border-brand-gold"></textarea>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Colonna Destra: Articoli & Riepilogo Economico -->
+                <div class="lg:col-span-7 space-y-4">
+                    <div class="bg-[#0B0B0B] border border-white/10 rounded-2xl p-4 space-y-3">
+                        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
+                            <h4 class="text-xs font-black uppercase tracking-wider text-white">Articoli Ordine Singolo</h4>
+                            <div class="flex flex-wrap gap-2">
+                                <button type="button" onclick="apriCatalogoPerOrdineSingolo()" class="px-3 py-1.5 bg-brand-gold text-slate-950 font-black text-[11px] rounded-xl hover:bg-amber-400 transition-all cursor-pointer flex items-center gap-1">
+                                    <span>👕</span> Dal Catalogo
+                                </button>
+                                <button type="button" onclick="aggiungiArticoloManualeOrdineSingolo()" class="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white font-bold text-[11px] rounded-xl border border-white/10 transition-all cursor-pointer flex items-center gap-1">
+                                    <span>➕</span> Riga Manuale
+                                </button>
+                            </div>
+                        </div>
+                        <div id="so-items-list" class="space-y-3 max-h-[340px] overflow-y-auto pr-1">
+                            <!-- Popolato da JS -->
+                        </div>
+                    </div>
+
+                    <div class="bg-[#0B0B0B] border border-white/10 rounded-2xl p-4 space-y-3 text-xs">
+                        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                            <h4 class="text-xs font-black uppercase tracking-wider text-brand-gold">Calcolo Economico Ordine Singolo</h4>
+                            <div class="flex items-center gap-3">
+                                <label class="inline-flex items-center gap-1.5 text-[11px] text-white/80 cursor-pointer">
+                                    <input type="checkbox" id="so-manual-pricing" onchange="onToggleManualPricingOrdineSingolo()" class="w-3.5 h-3.5 rounded text-brand-gold bg-[#161616]">
+                                    <span>Override manuale</span>
+                                </label>
+                                <button type="button" onclick="ricalcolaEconomicoOrdineSingolo(true)" class="px-2.5 py-1 bg-white/10 hover:bg-white/20 rounded-lg text-[11px] font-bold text-white cursor-pointer">
+                                    🔄 Ricalcola
+                                </button>
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                            <div>
+                                <label class="text-[10px] text-white/50 font-bold block mb-1">Sped. Cliente (€)</label>
+                                <input type="number" step="0.01" min="0" id="so-spedizione-cliente-eur" value="0" onchange="ricalcolaEconomicoOrdineSingolo()" class="w-full px-2.5 py-1.5 bg-[#161616] border border-white/10 rounded-lg text-white font-mono">
+                            </div>
+                            <div>
+                                <label class="text-[10px] text-white/50 font-bold block mb-1">Sconto (€)</label>
+                                <input type="number" step="0.01" min="0" id="so-sconto-eur" value="0" onchange="ricalcolaEconomicoOrdineSingolo()" class="w-full px-2.5 py-1.5 bg-[#161616] border border-white/10 rounded-lg text-white font-mono">
+                            </div>
+                            <div>
+                                <label class="text-[10px] text-white/50 font-bold block mb-1">Cambio USD/EUR</label>
+                                <input type="number" step="0.0001" min="0.01" id="so-cambio-usd-eur" value="0.9200" onchange="ricalcolaEconomicoOrdineSingolo()" class="w-full px-2.5 py-1.5 bg-[#161616] border border-white/10 rounded-lg text-white font-mono">
+                            </div>
+                            <div>
+                                <label class="text-[10px] text-white/50 font-bold block mb-1">Totale Cliente (€)</label>
+                                <input type="number" step="0.01" min="0" id="so-totale-eur" value="0" oninput="aggiornaProfittoDaInputManuali()" class="w-full px-2.5 py-1.5 bg-[#161616] border border-brand-gold/40 rounded-lg text-brand-gold font-black font-mono">
+                            </div>
+                            <div>
+                                <label class="text-[10px] text-white/50 font-bold block mb-1">Costo Prodotti ($)</label>
+                                <input type="number" step="0.01" min="0" id="so-costo-prodotti-usd" value="0" oninput="aggiornaProfittoDaInputManuali()" class="w-full px-2.5 py-1.5 bg-[#161616] border border-white/10 rounded-lg text-white font-mono">
+                            </div>
+                            <div>
+                                <label class="text-[10px] text-white/50 font-bold block mb-1">Costo Sped. ($)</label>
+                                <input type="number" step="0.01" min="0" id="so-costo-spedizione-usd" value="0" oninput="aggiornaProfittoDaInputManuali()" class="w-full px-2.5 py-1.5 bg-[#161616] border border-white/10 rounded-lg text-white font-mono">
+                            </div>
+                            <div>
+                                <label class="text-[10px] text-white/50 font-bold block mb-1">Costo Totale (€)</label>
+                                <input type="number" step="0.01" min="0" id="so-costo-totale-eur" value="0" oninput="aggiornaProfittoDaInputManuali()" class="w-full px-2.5 py-1.5 bg-[#161616] border border-white/10 rounded-lg text-white font-mono">
+                            </div>
+                            <div>
+                                <label class="text-[10px] text-white/50 font-bold block mb-1">Profitto Netto (€)</label>
+                                <input type="number" step="0.01" id="so-profitto-eur" value="0" class="w-full px-2.5 py-1.5 bg-[#161616] border border-emerald-500/40 rounded-lg text-emerald-400 font-black font-mono">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="px-6 py-4 border-t border-white/10 bg-[#0B0B0B] flex justify-end gap-3 shrink-0">
+                <button type="button" onclick="chiudiModalOrdineSingolo()" class="px-5 py-2.5 bg-white/5 hover:bg-white/10 text-white border border-white/10 font-bold text-xs rounded-xl cursor-pointer">Annulla</button>
+                <button type="button" id="btn-salva-ordine-singolo" onclick="salvaOrdineSingolo()" class="px-5 py-2.5 bg-brand-gold hover:bg-amber-400 text-slate-950 font-black text-xs rounded-xl shadow-md cursor-pointer">💾 Salva Ordine Singolo</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: CREA / MODIFICA CLIENTE -->
+    <div id="modal-cliente" class="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm hidden">
+        <div class="bg-[#111111] border border-white/10 rounded-3xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden text-white">
+            <div class="px-6 py-4 border-b border-white/10 bg-[#0B0B0B] flex items-center justify-between">
+                <h3 id="modal-cliente-title" class="text-base font-black text-white">👤 Nuovo Cliente</h3>
+                <button type="button" onclick="chiudiModalCliente()" class="w-8 h-8 rounded-full bg-white/5 hover:bg-white/15 text-white border border-white/10 font-bold flex items-center justify-center cursor-pointer">✕</button>
+            </div>
+            <div class="p-6 overflow-y-auto space-y-3.5 text-xs">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label class="text-[10px] font-bold text-white/60 uppercase block mb-1">Nome *</label>
+                        <input type="text" id="cli-nome" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white focus:outline-none focus:border-brand-gold">
+                    </div>
+                    <div>
+                        <label class="text-[10px] font-bold text-white/60 uppercase block mb-1">Cognome</label>
+                        <input type="text" id="cli-cognome" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white focus:outline-none focus:border-brand-gold">
+                    </div>
+                    <div>
+                        <label class="text-[10px] font-bold text-white/60 uppercase block mb-1">Telefono / WhatsApp</label>
+                        <input type="text" id="cli-telefono" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white font-mono focus:outline-none focus:border-brand-gold">
+                    </div>
+                    <div>
+                        <label class="text-[10px] font-bold text-white/60 uppercase block mb-1">Instagram</label>
+                        <input type="text" id="cli-instagram" placeholder="@username" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white focus:outline-none focus:border-brand-gold">
+                    </div>
+                </div>
+                <div>
+                    <label class="text-[10px] font-bold text-white/60 uppercase block mb-1">Indirizzo</label>
+                    <input type="text" id="cli-indirizzo" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white focus:outline-none focus:border-brand-gold">
+                </div>
+                <div class="grid grid-cols-3 gap-3">
+                    <div>
+                        <label class="text-[10px] font-bold text-white/60 uppercase block mb-1">CAP</label>
+                        <input type="text" id="cli-cap" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white font-mono focus:outline-none focus:border-brand-gold">
+                    </div>
+                    <div>
+                        <label class="text-[10px] font-bold text-white/60 uppercase block mb-1">Città</label>
+                        <input type="text" id="cli-citta" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white focus:outline-none focus:border-brand-gold">
+                    </div>
+                    <div>
+                        <label class="text-[10px] font-bold text-white/60 uppercase block mb-1">Provincia</label>
+                        <input type="text" id="cli-provincia" maxlength="10" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white uppercase font-mono focus:outline-none focus:border-brand-gold">
+                    </div>
+                </div>
+                <div>
+                    <label class="text-[10px] font-bold text-white/60 uppercase block mb-1">Note</label>
+                    <textarea id="cli-note" rows="3" class="w-full p-3 bg-[#161616] border border-white/10 rounded-xl text-white focus:outline-none focus:border-brand-gold"></textarea>
+                </div>
+            </div>
+            <div class="px-6 py-4 border-t border-white/10 bg-[#0B0B0B] flex justify-end gap-3">
+                <button type="button" onclick="chiudiModalCliente()" class="px-5 py-2.5 bg-white/5 hover:bg-white/10 text-white border border-white/10 font-bold text-xs rounded-xl cursor-pointer">Annulla</button>
+                <button type="button" id="btn-salva-cliente" onclick="salvaClienteSingolo()" class="px-5 py-2.5 bg-brand-gold hover:bg-amber-400 text-slate-950 font-black text-xs rounded-xl cursor-pointer">💾 Salva Cliente</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: DETTAGLIO CLIENTE & STORICO ORDINI SINGOLI -->
+    <div id="modal-cliente-dettaglio" class="fixed inset-0 z-[58] flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm hidden">
+        <div class="bg-[#111111] border border-white/10 rounded-3xl w-full max-w-4xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden text-white">
+            <div class="px-6 py-4 border-b border-white/10 bg-[#0B0B0B] flex items-center justify-between">
+                <div>
+                    <h3 id="cli-det-name" class="text-base font-black text-white">Scheda Cliente</h3>
+                    <p id="cli-det-sub" class="text-[11px] text-white/60 font-mono mt-0.5">--</p>
+                </div>
+                <button type="button" onclick="chiudiModalDettaglioCliente()" class="w-8 h-8 rounded-full bg-white/5 hover:bg-white/15 text-white border border-white/10 font-bold flex items-center justify-center cursor-pointer">✕</button>
+            </div>
+            <div id="cli-det-body" class="p-6 overflow-y-auto space-y-5 text-xs"></div>
+            <div class="px-6 py-4 border-t border-white/10 bg-[#0B0B0B] flex justify-end gap-3">
+                <button type="button" onclick="chiudiModalDettaglioCliente()" class="px-5 py-2.5 bg-white/5 hover:bg-white/10 text-white border border-white/10 font-bold text-xs rounded-xl cursor-pointer">Chiudi</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: CONVERTI ORDINE A LOTTO IN ORDINE SINGOLO -->
+    <div id="modal-converti-ordine-singolo" class="fixed inset-0 z-[65] flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm hidden">
+        <div class="bg-[#111111] border border-white/10 rounded-3xl w-full max-w-4xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden text-white">
+            <div class="px-6 py-4 border-b border-white/10 bg-[#0B0B0B] flex items-center justify-between shrink-0">
+                <div>
+                    <h3 class="text-base font-black text-white flex items-center gap-2">
+                        <span>🔁</span> Converti Ordine a Lotto in Ordine Singolo <span id="conv-source-order-badge" class="text-brand-gold font-mono">#--</span>
+                    </h3>
+                    <p class="text-[11px] text-white/60 mt-0.5">Copia protetta in <span class="font-mono">single_orders</span> senza modificare né eliminare l'ordine originale nel lotto.</p>
+                </div>
+                <button type="button" onclick="chiudiModalConvertiOrdineSingolo()" class="w-8 h-8 rounded-full bg-white/5 hover:bg-white/15 text-white border border-white/10 font-bold flex items-center justify-center cursor-pointer">✕</button>
+            </div>
+
+            <div id="conv-modal-body" class="p-5 sm:p-6 overflow-y-auto space-y-4 text-xs">
+                <!-- Popolato da JS con preview, campi mancanti e selezione cliente -->
+            </div>
+
+            <div class="px-6 py-4 border-t border-white/10 bg-[#0B0B0B] flex justify-end gap-3 shrink-0">
+                <button type="button" onclick="chiudiModalConvertiOrdineSingolo()" class="px-5 py-2.5 bg-white/5 hover:bg-white/10 text-white border border-white/10 font-bold text-xs rounded-xl cursor-pointer">Annulla</button>
+                <button type="button" id="btn-conferma-conversione-singolo" onclick="confermaConversioneOrdineSingolo()" class="px-5 py-2.5 bg-brand-gold hover:bg-amber-400 text-slate-950 font-black text-xs rounded-xl shadow-md cursor-pointer">🔁 Conferma Conversione</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Scripts -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="/admin/auth.js"></script>
     <script src="/admin/admin.js?v=2.0.7" defer></script>
+    <script src="/admin/single_orders.js?v=1.0.0" defer></script>
 </body>
 </html>
