@@ -5,6 +5,10 @@
  * anti-doppio-conteggio, senza modificare il checkout pubblico né i lotti esistenti.
  */
 
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
 const ALLOWED_PAYMENT_STATUSES = ['Da pagare', 'Pagato', 'Rimborso'];
 const ALLOWED_SINGLE_ORDER_STATUSES = [
   'In attesa di conferma',
@@ -182,8 +186,552 @@ export function setupSingleOrderEndpoints(app, helpers) {
     ricostruisciCarrelloDaStringhe,
     normalizzaStatoPagamento,
     parseFlexibleDecimal,
-    getLocalOrders
+    getLocalOrders,
+    exceljs,
+    sharp,
+    downloadImageAsBuffer,
+    detectImageFormat,
+    normalizeWorkbookDrawingML,
+    estraiUrlImmaginePulito,
+    formatCustomizationForSummaryExcel,
+    normalizzaStringaMatching,
+    arrotondaTotaleCommerciale,
+    buildNormalizedProductsList,
+    loadProductMediaRegistry,
+    generaExcelLotto
   } = helpers;
+
+  function safeExcelText(val) {
+    if (val === undefined || val === null) return '';
+    const str = String(val);
+    if (!str) return '';
+    if (/^[=@\t\r]/.test(str) || /^[+-][A-Za-z_(]/.test(str)) {
+      return `'${str}`;
+    }
+    return str;
+  }
+
+  function cleanImageUrlForCustomerExcel(val) {
+    if (typeof estraiUrlImmaginePulito === 'function') {
+      const cleaned = estraiUrlImmaginePulito(val);
+      if (cleaned) return cleaned;
+    }
+    if (!val || typeof val !== 'string') return '';
+    const str = val.trim();
+    const match = str.match(/=IMAGE\(\s*["']([^"']+)["']\s*\)/i);
+    if (match && match[1]) return match[1].trim();
+    if (str.startsWith('http://') || str.startsWith('https://') || str.startsWith('/') || str.startsWith('data:')) {
+      return str;
+    }
+    return '';
+  }
+
+  function resolveProductMainGalleryImage(prod) {
+    if (!prod || typeof prod !== 'object') return '';
+    if (Array.isArray(prod.immagini) && prod.immagini.length > 0) {
+      const primaryItem = prod.immagini.find(g => g && typeof g === 'object' && (g.is_primary === true || g.primary === true || g.isMain === true));
+      const candidate = primaryItem || prod.immagini[0];
+      const rawGalleryUrl = candidate && typeof candidate === 'object'
+        ? (candidate.url || candidate.src || candidate.immagine || '')
+        : (typeof candidate === 'string' ? candidate : '');
+      const cleanGal = cleanImageUrlForCustomerExcel(rawGalleryUrl);
+      if (cleanGal) return cleanGal;
+    }
+    const candidates = [prod.immagine, prod.imgUrl, prod.image, prod.foto, prod.immagine_thumbnail];
+    for (const c of candidates) {
+      const clean = cleanImageUrlForCustomerExcel(c);
+      if (clean) return clean;
+    }
+    return '';
+  }
+
+  function formatSingleOrderDateIt(iso) {
+    if (!iso) return 'N/D';
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return String(iso);
+    return dt.toLocaleDateString('it-IT', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+  }
+
+  function formatSingleOrderNumberForExport(row) {
+    if (!row) return '';
+    if (row.order_number) return String(row.order_number);
+    if (row.id) return `SING-${String(row.id).padStart(5, '0')}`;
+    return '';
+  }
+
+  function formatOriginLabelForExport(row) {
+    const orig = normalizeSingleOrderOrigin(row);
+    if (orig === 'LOTTO_CONVERTITO') {
+      return row?.source_order_id ? `Lotto convertito (#${Number(row.source_order_id)})` : 'Lotto convertito';
+    }
+    if (orig === 'SITO') return 'Sito';
+    return 'Manuale';
+  }
+
+  function extractSingleOrderCustomization(itemOrText, item = {}) {
+    const NONE_WORDS = new Set(['nessuna', 'nessuno', 'no', 'false', 'none', '', 'accessorio ufficiale', 'accessorio', 'accessori']);
+    let nome = '';
+    let numero = '';
+    const patches = [];
+
+    const pushPatch = (raw) => {
+      if (!raw) return;
+      const list = Array.isArray(raw) ? raw : String(raw).split(',');
+      for (const tok of list) {
+        const clean = String(tok || '').trim();
+        if (clean && !NONE_WORDS.has(clean.toLowerCase()) && !patches.includes(clean)) {
+          patches.push(clean);
+        }
+      }
+    };
+
+    if (item && typeof item === 'object') {
+      const candNome = item.customName || item.nome_personalizzazione || (typeof item.nome === 'string' && item.nome !== item.squadra && item.nome !== item.versione ? item.nome : '');
+      if (candNome && !NONE_WORDS.has(String(candNome).trim().toLowerCase())) {
+        nome = String(candNome).trim();
+      }
+      const candNum = item.customNumber || item.numero_personalizzazione || item.numero;
+      if (candNum !== undefined && candNum !== null && !NONE_WORDS.has(String(candNum).trim().toLowerCase())) {
+        numero = String(candNum).trim();
+      }
+      if (Array.isArray(item.patches)) pushPatch(item.patches);
+      else if (item.customPatch || item.patch) pushPatch(item.customPatch || item.patch);
+
+      if (item.personalizzazione && typeof item.personalizzazione === 'object') {
+        if (item.personalizzazione.nome && !nome && !NONE_WORDS.has(String(item.personalizzazione.nome).trim().toLowerCase())) {
+          nome = String(item.personalizzazione.nome).trim();
+        }
+        if (item.personalizzazione.numero !== undefined && !numero && !NONE_WORDS.has(String(item.personalizzazione.numero).trim().toLowerCase())) {
+          numero = String(item.personalizzazione.numero).trim();
+        }
+        if (Array.isArray(item.personalizzazione.patches)) pushPatch(item.personalizzazione.patches);
+        else if (item.personalizzazione.patch) pushPatch(item.personalizzazione.patch);
+      }
+    }
+
+    let rawText = '';
+    if (typeof itemOrText === 'string') {
+      rawText = itemOrText.trim();
+    } else if (itemOrText && typeof itemOrText === 'object') {
+      if (itemOrText.nome && !nome && !NONE_WORDS.has(String(itemOrText.nome).trim().toLowerCase())) {
+        nome = String(itemOrText.nome).trim();
+      }
+      if (itemOrText.numero !== undefined && !numero && !NONE_WORDS.has(String(itemOrText.numero).trim().toLowerCase())) {
+        numero = String(itemOrText.numero).trim();
+      }
+      if (Array.isArray(itemOrText.patches)) pushPatch(itemOrText.patches);
+      else if (itemOrText.patch) pushPatch(itemOrText.patch);
+    }
+
+    let cleanedRaw = rawText.replace(/^(\d+)x\s*\[|\]$/gi, '').replace(/^\[|\]$/g, '').trim();
+    if (cleanedRaw && !NONE_WORDS.has(cleanedRaw.toLowerCase())) {
+      const patchRegex = /(?:Patch|Patches|Badge|Badges):\s*([^|\n\/-]+)/gi;
+      let pm;
+      while ((pm = patchRegex.exec(cleanedRaw)) !== null) {
+        pushPatch(pm[1]);
+      }
+
+      const nomeMatch = cleanedRaw.match(/Nome:\s*([^|\n\/,-]+)/i);
+      if (nomeMatch && !nome) {
+        const val = nomeMatch[1].trim();
+        if (val && !NONE_WORDS.has(val.toLowerCase())) nome = val;
+      }
+
+      const numMatch = cleanedRaw.match(/Num(?:ero)?:\s*([^|\n\/,\s-]+)/i);
+      if (numMatch && !numero) {
+        const val = numMatch[1].trim();
+        if (val && !NONE_WORDS.has(val.toLowerCase())) numero = val;
+      }
+
+      if (!nome && !numero) {
+        let rem = cleanedRaw.replace(/(?:Patch|Badge|Patches|Badges):\s*[^|\n\/-]+/gi, '').trim();
+        rem = rem.replace(/^[-|/,\s]+|[-|/,\s]+$/g, '');
+        if (rem && !NONE_WORDS.has(rem.toLowerCase())) {
+          const parts = rem.split(/[-|\/]/).map(s => s.trim()).filter(Boolean);
+          if (parts.length >= 2) {
+            const p0 = parts[0].replace(/Nome:\s*/i, '').trim();
+            const p1 = parts[1].replace(/Num(?:ero)?:\s*/i, '').trim();
+            if (p0 && !NONE_WORDS.has(p0.toLowerCase())) nome = p0;
+            if (p1 && !NONE_WORDS.has(p1.toLowerCase())) numero = p1;
+          } else {
+            const hasDigits = /\d+/.test(rem);
+            const hasLetters = /[A-Za-zÀ-ÿ]+/.test(rem);
+            if (hasDigits && hasLetters) {
+              const numPart = rem.match(/\b\d+\b/);
+              if (numPart) {
+                numero = numPart[0];
+                nome = rem.replace(numPart[0], '').replace(/[-#\/]/g, '').trim();
+              } else {
+                nome = rem;
+              }
+            } else if (hasDigits) {
+              numero = rem;
+            } else if (hasLetters) {
+              nome = rem;
+            }
+          }
+        }
+      }
+    }
+
+    if (nome && NONE_WORDS.has(nome.toLowerCase())) nome = '';
+    if (numero && NONE_WORDS.has(numero.toLowerCase())) numero = '';
+
+    const parts = [];
+    if (nome) parts.push(`Nome: ${nome}`);
+    if (numero) parts.push(`Numero: ${numero}`);
+    if (patches.length > 0) parts.push(`Patch: ${patches.join(', ')}`);
+
+    return {
+      nome,
+      numero,
+      patches,
+      formatted: parts.length > 0 ? parts.join(' | ') : (cleanedRaw && !NONE_WORDS.has(cleanedRaw.toLowerCase()) ? cleanedRaw : '')
+    };
+  }
+
+  function normalizeCatalogMatchKey(str) {
+    if (typeof normalizzaStringaMatching === 'function') {
+      return normalizzaStringaMatching(str);
+    }
+    return String(str || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  }
+
+  function formatCustomerExcelCustomization(rawInfoPerso, item = {}) {
+    if (typeof formatCustomizationForSummaryExcel === 'function') {
+      const formatted = formatCustomizationForSummaryExcel(rawInfoPerso, item);
+      if (formatted && formatted.trim()) return formatted.trim();
+    }
+    const extracted = extractSingleOrderCustomization(rawInfoPerso, item);
+    const parts = [];
+    if (extracted.nome) parts.push(`Nome: ${extracted.nome}`);
+    if (extracted.numero) parts.push(`Numero: ${extracted.numero}`);
+    if (extracted.patches && extracted.patches.length > 0) {
+      parts.push(`Patch: ${extracted.patches.join(', ')}`);
+    }
+    if (parts.length > 0) return parts.join(' / ');
+    if (extracted.formatted) return extracted.formatted;
+    return 'Nessuna';
+  }
+
+  function processSingleOrderArticlesForCustomerExcel(order, catalogMaps = {}) {
+    const {
+      prodByIdMap = new Map(),
+      prodByLegacyIdMap = new Map(),
+      prodByVersioneMap = new Map(),
+      prodBySquadraMap = new Map(),
+      accByIdMap = new Map(),
+      allProducts = []
+    } = catalogMaps;
+
+    let cart = [];
+    if (Array.isArray(order?.carrello)) {
+      cart = order.carrello;
+    } else if (typeof order?.carrello === 'string' && order.carrello.trim()) {
+      try {
+        const parsed = JSON.parse(order.carrello);
+        if (Array.isArray(parsed)) cart = parsed;
+      } catch (e) {}
+    }
+
+    const findCatalogProductForItem = (c, itemName) => {
+      if (!c && !itemName) return null;
+      const isAccItem = c && (c.tipo_catalogo === 'accessori' || (c.accessory_id !== undefined && c.accessory_id !== null));
+      if (isAccItem) {
+        const accKey = String(c.accessory_id ?? c.id ?? '').trim();
+        if (accKey && accByIdMap.has(accKey)) {
+          return accByIdMap.get(accKey);
+        }
+      }
+      if (c && c.id !== undefined && c.id !== null && prodByIdMap.has(String(c.id).trim())) {
+        return prodByIdMap.get(String(c.id).trim());
+      }
+      if (c && c.legacy_id !== undefined && c.legacy_id !== null && prodByLegacyIdMap.has(String(c.legacy_id).trim())) {
+        return prodByLegacyIdMap.get(String(c.legacy_id).trim());
+      }
+      if (c && c.id !== undefined && c.id !== null && prodByLegacyIdMap.has(String(c.id).trim())) {
+        return prodByLegacyIdMap.get(String(c.id).trim());
+      }
+
+      const candidateNames = [
+        c?.versione,
+        c?.titolo,
+        c?.nome,
+        c?.squadra,
+        itemName
+      ]
+        .map(v => String(v || '').replace(/^\[?\d+x\s*\]?\s*/i, '').replace(/^\[|\]$/g, '').trim())
+        .filter(Boolean);
+
+      for (const cand of candidateNames) {
+        const key = normalizeCatalogMatchKey(cand);
+        if (key && prodByVersioneMap.has(key)) {
+          return prodByVersioneMap.get(key);
+        }
+      }
+      for (const cand of candidateNames) {
+        const key = normalizeCatalogMatchKey(cand);
+        if (key && prodBySquadraMap.has(key)) {
+          return prodBySquadraMap.get(key);
+        }
+      }
+      for (const cand of candidateNames) {
+        const key = normalizeCatalogMatchKey(cand);
+        if (!key || key.length < 4) continue;
+        const fuzzy = allProducts.find(p => {
+          const vNorm = normalizeCatalogMatchKey(p.versione || p.nome || '');
+          return vNorm && (vNorm === key || vNorm.includes(key) || key.includes(vNorm));
+        });
+        if (fuzzy) return fuzzy;
+      }
+      return null;
+    };
+
+    const items = [];
+    const orderFallbackSingleImg = cleanImageUrlForCustomerExcel(order?.foto);
+
+    const validCart = (Array.isArray(cart) ? cart : []).filter(c => {
+      if (!c || typeof c !== 'object') return false;
+      const itemName = String(c.versione || c.titolo || c.squadra || c.nome || c.prodotto || '').trim();
+      if (isTechnicalShippingOrServiceLine && isTechnicalShippingOrServiceLine(itemName)) return false;
+      if (itemName.toLowerCase().includes('spedizione')) return false;
+      return Boolean(itemName || c.taglia || c.infoPerso || c.personalizzazione);
+    });
+
+    if (validCart.length > 0) {
+      validCart.forEach((c) => {
+        const rawItemName = String(c.versione || c.titolo || c.squadra || c.nome || c.prodotto || '').trim();
+        const matchedProd = findCatalogProductForItem(c, rawItemName);
+
+        // Priorità immagine: 1) Galleria / immagine principale del prodotto nel catalogo, 2) Immagine salvata nell'articolo, 3) Foto ordine (solo se ordine a 1 articolo)
+        const catalogMainImg = resolveProductMainGalleryImage(matchedProd);
+        const itemOwnImg = cleanImageUrlForCustomerExcel(c.imgUrl || c.immagine || c.image || c.foto);
+        const fallbackOrderImg = validCart.length === 1 ? orderFallbackSingleImg : '';
+        const imgUrl = catalogMainImg || itemOwnImg || fallbackOrderImg || '';
+
+        const cleanRawName = rawItemName.replace(/^\[?\d+x\s*\]?\s*/i, '').replace(/^\[|\]$/g, '').trim();
+        const nomeCompletino = matchedProd && (matchedProd.versione || matchedProd.nome)
+          ? String(matchedProd.versione || matchedProd.nome).trim()
+          : (cleanRawName || 'Articolo');
+
+        let categoria = matchedProd && matchedProd.categoria
+          ? String(matchedProd.categoria).trim()
+          : String(c.categoria || 'Kit').trim();
+        if (!categoria || categoria.toLowerCase() === 'undefined' || categoria === '__coupon__') {
+          categoria = 'Kit';
+        }
+
+        let taglia = String(c.taglia || 'N/D')
+          .replace(/^1x\s*\[|\]$/g, '')
+          .replace(/^\[|\]$/g, '')
+          .replace(/^Taglia\s*/i, '')
+          .trim();
+        if (!taglia || taglia === '-') taglia = 'N/D';
+
+        let rawPerso = c.infoPerso || c.personalizzazione || 'Nessuna';
+        if (rawPerso === 'No' || rawPerso === 'No | No' || !String(rawPerso).trim()) {
+          rawPerso = 'Nessuna';
+        }
+        const formattedPerso = formatCustomerExcelCustomization(rawPerso, c);
+
+        const quantita = Math.max(1, parseInt(c.quantita, 10) || 1);
+        const unitPrice = (c.prezzo !== undefined && c.prezzo !== null && !Number.isNaN(Number(c.prezzo)))
+          ? Number(c.prezzo)
+          : (matchedProd && matchedProd.prezzo !== undefined && !Number.isNaN(Number(matchedProd.prezzo)) ? Number(matchedProd.prezzo) : 0);
+        const itemTotal = (c.totale_concordato !== undefined && c.totale_concordato !== null && !Number.isNaN(Number(c.totale_concordato)))
+          ? Number(Number(c.totale_concordato).toFixed(2))
+          : Number((unitPrice * quantita).toFixed(2));
+
+        items.push({
+          nome: nomeCompletino,
+          categoria,
+          taglia,
+          quantita,
+          infoPerso: formattedPerso || 'Nessuna',
+          unitPrice,
+          totalPrice: itemTotal,
+          imageUrl: imgUrl
+        });
+      });
+    } else if (order?.squadra || order?.prodotto) {
+      const prodottiOrdinati = String(order.squadra || order.prodotto || '');
+      const tagliaOrdinata = String(order.taglia || '');
+      const personalizzazione = String(order.personalizzazione || '');
+
+      const parsedItems = prodottiOrdinati.split(/\s+\/\s+/);
+      const sizes = tagliaOrdinata ? tagliaOrdinata.split(/\s+\/\s+/) : [];
+      const persList = personalizzazione ? personalizzazione.split(/\s+\|\s+/) : [];
+
+      const validParsed = parsedItems
+        .map((p, idx) => ({ raw: (p || '').trim(), idx }))
+        .filter(x => x.raw && !(isTechnicalShippingOrServiceLine && isTechnicalShippingOrServiceLine(x.raw)));
+
+      const totalQtyAll = validParsed.reduce((acc, x) => {
+        const m = x.raw.match(/^(\d+)x\s*(.+)$/i);
+        return acc + (m ? (parseInt(m[1], 10) || 1) : 1);
+      }, 0);
+
+      const orderSubtotalFallback = Math.max(
+        0,
+        round2(
+          parseFlexibleDecimal(order.totale_eur ?? order.totale ?? 0) -
+          parseFlexibleDecimal(order.spedizione_cliente_eur ?? 0) +
+          parseFlexibleDecimal(order.sconto_eur ?? 0)
+        )
+      );
+
+      validParsed.forEach(({ raw, idx }) => {
+        let qty = 1;
+        let cleanName = raw;
+        const matchQty = raw.match(/^(\d+)x\s*(.+)$/i);
+        if (matchQty) {
+          qty = Math.max(1, parseInt(matchQty[1], 10) || 1);
+          cleanName = matchQty[2].trim();
+        }
+        let itemSize = sizes[idx] ? sizes[idx].trim() : 'N/D';
+        itemSize = itemSize.replace(/^\d+x\s*\[?/, '').replace(/\]?$/, '').trim() || 'N/D';
+        if (itemSize === '-') itemSize = 'N/D';
+
+        let itemPers = persList[idx] ? persList[idx].trim() : 'Nessuna';
+        itemPers = itemPers.replace(/^\d+x\s*\[?/, '').replace(/\]?$/, '').trim() || 'Nessuna';
+        const formattedPerso = formatCustomerExcelCustomization(itemPers, {});
+
+        const matchedProd = findCatalogProductForItem(null, cleanName);
+        const catalogMainImg = resolveProductMainGalleryImage(matchedProd);
+        const imgUrl = catalogMainImg || (validParsed.length === 1 ? orderFallbackSingleImg : '') || '';
+
+        const nomeCompletino = matchedProd && (matchedProd.versione || matchedProd.nome)
+          ? String(matchedProd.versione || matchedProd.nome).trim()
+          : cleanName;
+        const categoria = matchedProd && matchedProd.categoria
+          ? String(matchedProd.categoria).trim()
+          : 'Kit';
+
+        const unitPrice = totalQtyAll > 0 && orderSubtotalFallback > 0
+          ? round2(orderSubtotalFallback / totalQtyAll)
+          : (matchedProd && matchedProd.prezzo ? Number(matchedProd.prezzo) : 0);
+
+        items.push({
+          nome: nomeCompletino,
+          categoria,
+          taglia: itemSize,
+          quantita: qty,
+          infoPerso: formattedPerso || 'Nessuna',
+          unitPrice,
+          totalPrice: round2(unitPrice * qty),
+          imageUrl: imgUrl
+        });
+      });
+    }
+
+    if (items.length === 1 && items[0].unitPrice === 0 && items[0].totalPrice === 0) {
+      const totOrd = parseFlexibleDecimal(order?.totale_eur ?? order?.totale ?? 0);
+      const spedOrd = parseFlexibleDecimal(order?.spedizione_cliente_eur ?? 0);
+      const scontoOrd = parseFlexibleDecimal(order?.sconto_eur ?? 0);
+      const derivedSub = Math.max(0, round2(totOrd - spedOrd + scontoOrd));
+      if (derivedSub > 0) {
+        items[0].totalPrice = derivedSub;
+        items[0].unitPrice = round2(derivedSub / Math.max(1, items[0].quantita));
+      }
+    }
+
+    return items;
+  }
+
+  function calculateSingleOrderCustomerFinancialsForExcel(order, items = []) {
+    let subtotaleProdotti = round2(
+      items.reduce((acc, it) => acc + (Number(it.totalPrice) || 0), 0)
+    );
+
+    const scontoEur = Math.max(0, round2(parseFlexibleDecimal(order?.sconto_eur ?? order?.coupon_discount ?? 0)));
+    const spedizioneCliente = Math.max(0, round2(parseFlexibleDecimal(order?.spedizione_cliente_eur ?? order?.customer_shipping_eur ?? 0)));
+    const storedTotaleEur = round2(parseFlexibleDecimal(order?.totale_eur ?? order?.totale ?? 0));
+
+    if (subtotaleProdotti === 0 && storedTotaleEur > 0) {
+      subtotaleProdotti = Math.max(0, round2(storedTotaleEur - spedizioneCliente + scontoEur));
+    }
+
+    const totaleCalcolato = Math.max(0, round2(subtotaleProdotti - scontoEur + spedizioneCliente));
+    const totaleIncassato = storedTotaleEur > 0 ? storedTotaleEur : totaleCalcolato;
+
+    return {
+      subtotaleProdotti,
+      couponDiscount: scontoEur,
+      couponCode: cleanText(order?.coupon_code || '', 60),
+      spedizioneCliente,
+      totaleIncassato
+    };
+  }
+
+  function buildCustomerOrderExcelFilename(order) {
+    const rawFullName = [order?.cliente_nome, order?.cliente_cognome]
+      .map(v => cleanText(v, 150))
+      .filter(Boolean)
+      .join(' ')
+      .replace(/[\\/:*?"<>|]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const customerLabel = rawFullName || 'Cliente';
+    return `Ordine ${customerLabel}.xlsx`;
+  }
+
+  function buildSupplierOrderExcelFilename(order) {
+    const rawFullName = [order?.cliente_nome, order?.cliente_cognome]
+      .map(v => cleanText(v, 150))
+      .filter(Boolean)
+      .join(' ')
+      .replace(/[\\/:*?"<>|]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const customerLabel = rawFullName || 'Cliente';
+    return `Ordine Fornitore ${customerLabel}.xlsx`;
+  }
+
+  function filterSingleOrdersRows(rows = [], query = {}) {
+    const q = cleanText(query?.q, 150).toLowerCase();
+    const filterStatus = cleanText(query?.stato_ordine, 80);
+    const filterPayment = cleanText(query?.stato_pagamento, 80);
+    const filterSupplier = cleanText(query?.fornitore_id, 10);
+    const filterOrigin = cleanText(query?.origine, 40).toUpperCase();
+
+    let result = Array.isArray(rows) ? [...rows] : [];
+
+    if (filterStatus && filterStatus !== 'all') {
+      result = result.filter(r => String(r.stato_ordine || '') === filterStatus);
+    }
+    if (filterPayment && filterPayment !== 'all') {
+      result = result.filter(r => String(r.stato_pagamento || '') === filterPayment);
+    }
+    if (filterSupplier && filterSupplier !== 'all') {
+      result = result.filter(r => Number(r.fornitore_id || 1) === Number(filterSupplier));
+    }
+    if (filterOrigin && filterOrigin !== 'ALL') {
+      result = result.filter(r => normalizeSingleOrderOrigin(r) === filterOrigin);
+    }
+    if (q) {
+      result = result.filter(r => {
+        const hay = [
+          formatSingleOrderNumberForExport(r),
+          r.cliente_nome,
+          r.cliente_cognome,
+          r.cliente_telefono,
+          r.instagram,
+          r.citta,
+          r.squadra,
+          r.tracking_code,
+          r.source_order_id ? `ORD-${r.source_order_id} #${r.source_order_id}` : ''
+        ].filter(Boolean).join(' ').toLowerCase();
+        return hay.includes(q);
+      });
+    }
+    return result;
+  }
 
   function requireServiceRoleClient(res) {
     const supabaseAdmin = typeof getServiceRoleOnlySupabaseClient === 'function'
@@ -209,6 +757,7 @@ export function setupSingleOrderEndpoints(app, helpers) {
       cognome: cleanText(body?.cognome, 150),
       telefono: cleanText(body?.telefono, 60),
       indirizzo: cleanText(body?.indirizzo, 250),
+      paese: cleanText(body?.paese !== undefined ? body.paese : body?.nazione, 120),
       cap: cleanText(body?.cap, 20),
       citta: cleanText(body?.citta, 120),
       provincia: cleanText(body?.provincia, 40).toUpperCase(),
@@ -537,6 +1086,7 @@ export function setupSingleOrderEndpoints(app, helpers) {
       cliente_cognome,
       cliente_telefono,
       indirizzo: cleanText(overrides?.indirizzo, 250),
+      paese: cleanText(overrides?.paese !== undefined ? overrides.paese : overrides?.nazione, 120),
       cap: cleanText(overrides?.cap, 20),
       citta: cleanText(overrides?.citta, 120),
       provincia: cleanText(overrides?.provincia, 40).toUpperCase(),
@@ -1138,16 +1688,12 @@ export function setupSingleOrderEndpoints(app, helpers) {
     if (!supabaseAdmin) return;
 
     try {
-      const q = cleanText(req.query?.q, 150).toLowerCase();
-      const filterStatus = cleanText(req.query?.stato_ordine, 80);
-      const filterPayment = cleanText(req.query?.stato_pagamento, 80);
-      const filterSupplier = cleanText(req.query?.fornitore_id, 10);
-      const filterOrigin = cleanText(req.query?.origine, 40).toUpperCase();
-
-      const { data: rows, error } = await supabaseAdmin
-        .from('single_orders')
-        .select('*')
-        .order('data_ordine', { ascending: false });
+      const { data: rows, error } = await fetchAllRowsPaginated(() =>
+        supabaseAdmin
+          .from('single_orders')
+          .select('*')
+          .order('data_ordine', { ascending: false })
+      );
 
       if (error) {
         return res.status(500).json({ success: false, error: `Errore caricamento ordini singoli: ${error.message}` });
@@ -1158,50 +1704,774 @@ export function setupSingleOrderEndpoints(app, helpers) {
       if (clientIds.length > 0) {
         const { data: clientsData } = await supabaseAdmin
           .from('clients')
-          .select('id, nome, cognome, telefono, instagram')
+          .select('id, nome, cognome, telefono, indirizzo, paese, cap, citta, provincia, instagram')
           .in('id', clientIds);
         if (Array.isArray(clientsData)) {
           for (const c of clientsData) clientsMap.set(Number(c.id), c);
         }
       }
 
-      let result = (rows || []).map(r => ({
-        ...r,
-        origine: normalizeSingleOrderOrigin(r),
-        client: r.client_id ? (clientsMap.get(Number(r.client_id)) || null) : null
-      }));
+      const normalizedRows = (rows || []).map(r => {
+        const linkedClient = r.client_id ? (clientsMap.get(Number(r.client_id)) || null) : null;
+        const resolvedPaese = cleanText(r.paese || r.nazione || linkedClient?.paese || linkedClient?.nazione || '', 120);
+        return {
+          ...r,
+          paese: resolvedPaese,
+          origine: normalizeSingleOrderOrigin(r),
+          client: linkedClient
+        };
+      });
 
-      if (filterStatus && filterStatus !== 'all') {
-        result = result.filter(r => String(r.stato_ordine || '') === filterStatus);
-      }
-      if (filterPayment && filterPayment !== 'all') {
-        result = result.filter(r => String(r.stato_pagamento || '') === filterPayment);
-      }
-      if (filterSupplier && filterSupplier !== 'all') {
-        result = result.filter(r => Number(r.fornitore_id) === Number(filterSupplier));
-      }
-      if (filterOrigin && filterOrigin !== 'ALL') {
-        result = result.filter(r => r.origine === filterOrigin);
-      }
-      if (q) {
-        result = result.filter(r => {
-          const hay = [
-            r.order_number,
-            r.cliente_nome,
-            r.cliente_cognome,
-            r.cliente_telefono,
-            r.instagram,
-            r.squadra,
-            r.tracking_code,
-            r.source_order_id ? `ORD-${r.source_order_id} #${r.source_order_id}` : ''
-          ].filter(Boolean).join(' ').toLowerCase();
-          return hay.includes(q);
-        });
-      }
-
+      const result = filterSingleOrdersRows(normalizedRows, req.query || {});
       return res.json({ success: true, orders: result });
     } catch (err) {
       return res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  app.get('/api/admin/single-orders/:id/excel', adminAuthMiddleware, async (req, res) => {
+    const supabaseAdmin = requireServiceRoleClient(res);
+    if (!supabaseAdmin) return;
+
+    if (!exceljs || !exceljs.Workbook) {
+      return res.status(500).json({ success: false, error: 'Modulo ExcelJS non disponibile sul server.' });
+    }
+
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return res.status(400).json({ success: false, error: 'ID ordine singolo non valido.' });
+      }
+
+      const { data: order, error } = await supabaseAdmin
+        .from('single_orders')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+
+      if (error) {
+        return res.status(500).json({ success: false, error: `Errore lettura ordine singolo: ${error.message}` });
+      }
+      if (!order) {
+        return res.status(404).json({ success: false, error: 'Ordine singolo non trovato.' });
+      }
+
+      // Caricamento catalogo prodotti e accessori per recuperare le fotografie principali della galleria
+      const prodByIdMap = new Map();
+      const prodByLegacyIdMap = new Map();
+      const prodByVersioneMap = new Map();
+      const prodBySquadraMap = new Map();
+      const accByIdMap = new Map();
+      let allProducts = [];
+
+      try {
+        const localProds = typeof getLocalProducts === 'function' ? getLocalProducts() : [];
+        const localAccs = typeof getLocalAccessories === 'function' ? getLocalAccessories() : [];
+        let supaProds = [];
+        try {
+          const { data: dbProds, error: dbProdsErr } = await fetchAllRowsPaginated(() =>
+            supabaseAdmin
+              .from('products')
+              .select('*')
+              .order('id', { ascending: true })
+          );
+          if (!dbProdsErr && Array.isArray(dbProds) && dbProds.length > 0) {
+            supaProds = dbProds;
+          }
+        } catch (e) {}
+        if (supaProds.length === 0 && typeof getAllProductsFromSupabase === 'function') {
+          try {
+            supaProds = await getAllProductsFromSupabase(supabaseAdmin);
+          } catch (e) {}
+        }
+
+        const rawCatalog = Array.isArray(supaProds) && supaProds.length > 0 ? supaProds : localProds;
+        const normalizedCatalog = typeof buildNormalizedProductsList === 'function'
+          ? buildNormalizedProductsList(rawCatalog)
+          : rawCatalog;
+
+        allProducts = Array.isArray(normalizedCatalog) ? normalizedCatalog : [];
+
+        for (const p of allProducts) {
+          if (!p || typeof p !== 'object') continue;
+          if (p.id !== undefined && p.id !== null) {
+            prodByIdMap.set(String(p.id).trim(), p);
+          }
+          if (p.legacy_id !== undefined && p.legacy_id !== null) {
+            prodByLegacyIdMap.set(String(p.legacy_id).trim(), p);
+          }
+          if (p.versione) {
+            const vKey = normalizeCatalogMatchKey(p.versione);
+            if (vKey && !prodByVersioneMap.has(vKey)) prodByVersioneMap.set(vKey, p);
+          }
+          if (p.nome) {
+            const nKey = normalizeCatalogMatchKey(p.nome);
+            if (nKey && !prodByVersioneMap.has(nKey)) prodByVersioneMap.set(nKey, p);
+          }
+          if (p.squadra) {
+            const sKey = normalizeCatalogMatchKey(p.squadra);
+            if (sKey && !prodBySquadraMap.has(sKey)) prodBySquadraMap.set(sKey, p);
+          }
+        }
+
+        for (const acc of (Array.isArray(localAccs) ? localAccs : [])) {
+          if (!acc || typeof acc !== 'object') continue;
+          if (acc.id !== undefined && acc.id !== null) {
+            accByIdMap.set(String(acc.id).trim(), acc);
+          }
+          const aName = normalizeCatalogMatchKey(acc.versione || acc.nome || acc.squadra || '');
+          if (aName && !prodByVersioneMap.has(aName)) {
+            prodByVersioneMap.set(aName, acc);
+          }
+        }
+      } catch (catErr) {
+        console.warn('⚠️ Avviso caricamento catalogo per Excel Ordine Singolo:', catErr.message);
+      }
+
+      const items = processSingleOrderArticlesForCustomerExcel(order, {
+        prodByIdMap,
+        prodByLegacyIdMap,
+        prodByVersioneMap,
+        prodBySquadraMap,
+        accByIdMap,
+        allProducts
+      });
+      const fin = calculateSingleOrderCustomerFinancialsForExcel(order, items);
+
+      const displayOrderNumber = formatSingleOrderNumberForExport(order) || `SING-${String(id).padStart(5, '0')}`;
+      const nomeCliente = [order.cliente_nome, order.cliente_cognome]
+        .map(v => cleanText(v, 150))
+        .filter(Boolean)
+        .join(' ') || 'Cliente';
+      const telefono = cleanText(order.cliente_telefono || '', 60);
+      const dataOrdine = formatSingleOrderDateIt(order.data_ordine || order.created_at);
+
+      // Pre-download in parallelo dei buffer delle immagini reali dei prodotti
+      const uniqueUrls = new Set();
+      items.forEach(it => {
+        if (it.imageUrl && typeof it.imageUrl === 'string' && it.imageUrl.trim()) {
+          uniqueUrls.add(it.imageUrl.trim());
+        }
+      });
+
+      const imageCache = new Map();
+      if (typeof downloadImageAsBuffer === 'function') {
+        await Promise.all(Array.from(uniqueUrls).map(async (u) => {
+          try {
+            const buf = await downloadImageAsBuffer(u);
+            if (buf) {
+              imageCache.set(u, buf);
+              const cleanU = String(u).replace(/^=IMAGE\(\s*["']?|["']?\s*\)$/gi, '').trim();
+              imageCache.set(cleanU, buf);
+            }
+          } catch (e) {
+            console.warn(`⚠️ Impossibile scaricare immagine prodotto per Excel Ordine Singolo (${u}):`, e.message);
+          }
+        }));
+      }
+
+      const missingImages = [];
+
+      const workbook = new exceljs.Workbook();
+      workbook.creator = "Maglia d'Oro";
+      workbook.created = new Date();
+
+      const worksheet = workbook.addWorksheet('Riepilogo Ordine');
+
+      // Stessa struttura a 9 colonne del modello Riepilogo Ordine Cliente in Ordini Prodotti
+      const columns = [
+        { header: '#', key: 'idx', width: 6 },
+        { header: 'Foto', key: 'foto', width: 16 },
+        { header: 'Prodotto / Articolo', key: 'nome', width: 34 },
+        { header: 'Categoria', key: 'categoria', width: 16 },
+        { header: 'Taglia', key: 'taglia', width: 12 },
+        { header: 'Quantità', key: 'quantita', width: 12 },
+        { header: 'Personalizzazione', key: 'infoPerso', width: 32 },
+        { header: 'Prezzo Unitario', key: 'unitPrice', width: 18 },
+        { header: 'Totale', key: 'totalPrice', width: 18 }
+      ];
+      worksheet.columns = columns;
+
+      // Riga 1: Header Banner (Merged A1:I1) — identico a Ordini Prodotti
+      const headerRow = worksheet.getRow(1);
+      headerRow.height = 36;
+      worksheet.mergeCells('A1:I1');
+      const hCell = headerRow.getCell(1);
+      hCell.value = "👑  MAGLIA D'ORO — RIEPILOGO ORDINE CLIENTE";
+      hCell.font = { name: 'Segoe UI', size: 12, bold: true, color: { argb: 'FFFFFFFF' } };
+      hCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
+      hCell.alignment = { vertical: 'middle', horizontal: 'center' };
+
+      // Riga 2: Subtitle Metadata Banner (Merged A2:I2) — Numero ordine, Nome e cognome cliente, Data ordine, Telefono (se disponibile)
+      const subRow = worksheet.getRow(2);
+      subRow.height = 24;
+      worksheet.mergeCells('A2:I2');
+      const subCell = subRow.getCell(1);
+      const subParts = [
+        `ORDINE: ${displayOrderNumber}`,
+        `CLIENTE: ${nomeCliente.toUpperCase()}`,
+        `DATA: ${dataOrdine}`
+      ];
+      if (telefono) {
+        subParts.push(`TEL: ${telefono}`);
+      }
+      subCell.value = safeExcelText(subParts.join('   |   '));
+      subCell.font = { name: 'Segoe UI', size: 9.5, italic: true, bold: true, color: { argb: 'FF334155' } };
+      subCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
+      subCell.alignment = { vertical: 'middle', horizontal: 'center' };
+
+      // Riga 3: Spaziatura
+      worksheet.getRow(3).height = 10;
+
+      // Riga 4: Intestazioni Tabella (A4:I4)
+      const tableHeaderRow = worksheet.getRow(4);
+      tableHeaderRow.height = 26;
+      columns.forEach((colDef, colIdx) => {
+        const cell = tableHeaderRow.getCell(colIdx + 1);
+        cell.value = colDef.header;
+        cell.font = { name: 'Segoe UI', size: 9.5, bold: true, color: { argb: 'FFFFFFFF' } };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF334155' } };
+        cell.alignment = { vertical: 'middle', horizontal: 'center' };
+        cell.border = {
+          top: { style: 'thin', color: { argb: 'FF1E293B' } },
+          bottom: { style: 'medium', color: { argb: 'FF0F172A' } },
+          left: { style: 'thin', color: { argb: 'FF475569' } },
+          right: { style: 'thin', color: { argb: 'FF475569' } }
+        };
+      });
+
+      // Righe Articoli (Riga 5..N)
+      let currentRowNum = 5;
+      const rowHeightPt = 68;
+
+      for (let idx = 0; idx < items.length; idx++) {
+        const item = items[idx];
+        const row = worksheet.getRow(currentRowNum);
+        row.height = rowHeightPt;
+        const isEven = idx % 2 === 0;
+        const bgArgb = isEven ? 'FFFFFFFF' : 'FFF8FAFC';
+
+        // Col 1: Numero progressivo
+        const cellIdx = row.getCell(1);
+        cellIdx.value = idx + 1;
+        cellIdx.alignment = { vertical: 'middle', horizontal: 'center' };
+
+        // Col 2: Foto del prodotto (cella lasciata vuota se immagine assente; nessun URL testuale né immagine generica)
+        const cellFoto = row.getCell(2);
+        cellFoto.value = '';
+        cellFoto.alignment = { vertical: 'middle', horizontal: 'center' };
+
+        let imageEmbedded = false;
+        if (item.imageUrl) {
+          const cleanU = String(item.imageUrl).replace(/^=IMAGE\(\s*["']?|["']?\s*\)$/gi, '').trim();
+          const buf = imageCache.get(item.imageUrl) || imageCache.get(cleanU);
+          if (buf && typeof detectImageFormat === 'function') {
+            const ext = detectImageFormat(buf);
+            if (ext) {
+              try {
+                let finalBuf = buf;
+                let excelExt = ext;
+                if (ext === 'webp' && sharp) {
+                  finalBuf = await sharp(buf).toFormat('png').toBuffer();
+                  excelExt = 'png';
+                }
+
+                // Calcolo dimensioni proporzionali (fit dentro 60x60px senza deformare né tagliare il completino)
+                const maxBoxPx = 60;
+                let drawW = maxBoxPx;
+                let drawH = maxBoxPx;
+                if (sharp) {
+                  try {
+                    const meta = await sharp(finalBuf).metadata();
+                    if (meta && meta.width > 0 && meta.height > 0) {
+                      const ratio = Math.min(maxBoxPx / meta.width, maxBoxPx / meta.height);
+                      drawW = Math.max(1, Math.round(meta.width * ratio));
+                      drawH = Math.max(1, Math.round(meta.height * ratio));
+                    }
+                  } catch (metaErr) {}
+                }
+
+                const imgId = workbook.addImage({ buffer: finalBuf, extension: excelExt });
+
+                const colB_WidthChar = 16;
+                const colB_Px = Math.floor(colB_WidthChar * 7 + 5); // ~117 px
+                const rowHeightPx = Math.floor(rowHeightPt * 1.333333); // ~90.6 px
+
+                const colOffsetFraction = ((colB_Px - drawW) / 2) / colB_Px;
+                const rowOffsetFraction = ((rowHeightPx - drawH) / 2) / rowHeightPx;
+
+                worksheet.addImage(imgId, {
+                  tl: { col: 1 + colOffsetFraction, row: currentRowNum - 1 + rowOffsetFraction },
+                  ext: { width: drawW, height: drawH },
+                  editAs: 'oneCell'
+                });
+                imageEmbedded = true;
+              } catch (imgErr) {
+                console.warn('⚠️ Errore incorporamento foto prodotto in Excel Ordine Singolo:', imgErr.message);
+              }
+            }
+          }
+        }
+
+        if (!imageEmbedded) {
+          missingImages.push(item.nome || `Articolo #${idx + 1}`);
+        }
+
+        // Col 3: Prodotto / Articolo
+        const cellNome = row.getCell(3);
+        cellNome.value = safeExcelText(item.nome);
+        cellNome.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true, indent: 1 };
+
+        // Col 4: Categoria
+        const cellCat = row.getCell(4);
+        cellCat.value = safeExcelText(item.categoria);
+        cellCat.alignment = { vertical: 'middle', horizontal: 'center' };
+
+        // Col 5: Taglia
+        const cellTaglia = row.getCell(5);
+        cellTaglia.value = safeExcelText(item.taglia);
+        cellTaglia.alignment = { vertical: 'middle', horizontal: 'center' };
+
+        // Col 6: Quantità
+        const cellQty = row.getCell(6);
+        cellQty.value = item.quantita;
+        cellQty.alignment = { vertical: 'middle', horizontal: 'center' };
+
+        // Col 7: Personalizzazione
+        const cellPerso = row.getCell(7);
+        cellPerso.value = safeExcelText(item.infoPerso);
+        cellPerso.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true, indent: 1 };
+
+        // Col 8: Prezzo Unitario
+        const cellUnitPrice = row.getCell(8);
+        cellUnitPrice.value = `€ ${Number(item.unitPrice || 0).toFixed(2).replace('.', ',')}`;
+        cellUnitPrice.alignment = { vertical: 'middle', horizontal: 'right' };
+
+        // Col 9: Totale articolo
+        const cellTotal = row.getCell(9);
+        cellTotal.value = `€ ${Number(item.totalPrice || 0).toFixed(2).replace('.', ',')}`;
+        cellTotal.alignment = { vertical: 'middle', horizontal: 'right' };
+
+        for (let c = 1; c <= 9; c++) {
+          const cell = row.getCell(c);
+          cell.font = { name: 'Segoe UI', size: 9.5, color: { argb: 'FF0F172A' } };
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bgArgb } };
+          cell.border = {
+            top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+            bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+            left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+            right: { style: 'thin', color: { argb: 'FFCBD5E1' } }
+          };
+        }
+
+        currentRowNum++;
+      }
+
+      // Spaziatura prima dei totali
+      worksheet.getRow(currentRowNum).height = 10;
+      currentRowNum++;
+
+      // Riga Subtotale Prodotti (Merged A..H, valore in Col I)
+      const subtotalRow = worksheet.getRow(currentRowNum);
+      subtotalRow.height = 24;
+      worksheet.mergeCells(`A${currentRowNum}:H${currentRowNum}`);
+      const stLabel = subtotalRow.getCell(1);
+      stLabel.value = 'Subtotale Prodotti:';
+      stLabel.font = { name: 'Segoe UI', size: 9.5, bold: true, color: { argb: 'FF334155' } };
+      stLabel.alignment = { vertical: 'middle', horizontal: 'right', indent: 1 };
+      stLabel.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+
+      const stVal = subtotalRow.getCell(9);
+      stVal.value = fin.subtotaleProdotti;
+      stVal.numFmt = '€ #,##0.00';
+      stVal.font = { name: 'Segoe UI', size: 10, bold: true, color: { argb: 'FF0F172A' } };
+      stVal.alignment = { vertical: 'middle', horizontal: 'right' };
+      stVal.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+
+      for (let c = 1; c <= 9; c++) {
+        subtotalRow.getCell(c).border = {
+          top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+          bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+          left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+          right: { style: 'thin', color: { argb: 'FFCBD5E1' } }
+        };
+      }
+      currentRowNum++;
+
+      // Riga eventuale Sconto / Coupon cliente
+      if (fin.couponDiscount > 0) {
+        const couponRow = worksheet.getRow(currentRowNum);
+        couponRow.height = 24;
+        worksheet.mergeCells(`A${currentRowNum}:H${currentRowNum}`);
+        const cLabel = couponRow.getCell(1);
+        const cCodeStr = fin.couponCode ? ` (${fin.couponCode})` : '';
+        cLabel.value = `Sconto / Coupon${cCodeStr}:`;
+        cLabel.font = { name: 'Segoe UI', size: 9.5, bold: true, color: { argb: 'FF166534' } };
+        cLabel.alignment = { vertical: 'middle', horizontal: 'right', indent: 1 };
+        cLabel.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF0FDF4' } };
+
+        const cVal = couponRow.getCell(9);
+        cVal.value = `-€ ${fin.couponDiscount.toFixed(2).replace('.', ',')}`;
+        cVal.font = { name: 'Segoe UI', size: 10, bold: true, color: { argb: 'FF166534' } };
+        cVal.alignment = { vertical: 'middle', horizontal: 'right' };
+        cVal.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF0FDF4' } };
+
+        for (let c = 1; c <= 9; c++) {
+          couponRow.getCell(c).border = {
+            top: { style: 'thin', color: { argb: 'FF86EFAC' } },
+            bottom: { style: 'thin', color: { argb: 'FF86EFAC' } },
+            left: { style: 'thin', color: { argb: 'FF86EFAC' } },
+            right: { style: 'thin', color: { argb: 'FF86EFAC' } }
+          };
+        }
+        currentRowNum++;
+      }
+
+      // Riga Spedizione Cliente
+      const shippingRow = worksheet.getRow(currentRowNum);
+      shippingRow.height = 24;
+      worksheet.mergeCells(`A${currentRowNum}:H${currentRowNum}`);
+      const shLabel = shippingRow.getCell(1);
+      shLabel.value = 'Spedizione Cliente:';
+      shLabel.font = { name: 'Segoe UI', size: 9.5, bold: true, color: { argb: 'FF334155' } };
+      shLabel.alignment = { vertical: 'middle', horizontal: 'right', indent: 1 };
+      shLabel.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+
+      const shVal = shippingRow.getCell(9);
+      shVal.value = fin.spedizioneCliente === 0 ? 'GRATUITA' : `€ ${fin.spedizioneCliente.toFixed(2).replace('.', ',')}`;
+      shVal.font = { name: 'Segoe UI', size: 10, bold: true, color: { argb: 'FF0F172A' } };
+      shVal.alignment = { vertical: 'middle', horizontal: 'right' };
+      shVal.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+
+      for (let c = 1; c <= 9; c++) {
+        shippingRow.getCell(c).border = {
+          top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+          bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+          left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+          right: { style: 'thin', color: { argb: 'FFCBD5E1' } }
+        };
+      }
+      currentRowNum++;
+
+      // Riga Totale Complessivo da Pagare
+      const grandTotalRow = worksheet.getRow(currentRowNum);
+      grandTotalRow.height = 32;
+      worksheet.mergeCells(`A${currentRowNum}:H${currentRowNum}`);
+      const gtLabel = grandTotalRow.getCell(1);
+      gtLabel.value = 'TOTALE COMPLESSIVO DA PAGARE:';
+      gtLabel.font = { name: 'Segoe UI', size: 11, bold: true, color: { argb: 'FF92400E' } };
+      gtLabel.alignment = { vertical: 'middle', horizontal: 'right', indent: 1 };
+      gtLabel.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
+
+      const gtVal = grandTotalRow.getCell(9);
+      gtVal.value = `€ ${fin.totaleIncassato.toFixed(2).replace('.', ',')}`;
+      gtVal.font = { name: 'Segoe UI', size: 12, bold: true, color: { argb: 'FF92400E' } };
+      gtVal.alignment = { vertical: 'middle', horizontal: 'right' };
+      gtVal.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
+
+      for (let c = 1; c <= 9; c++) {
+        grandTotalRow.getCell(c).border = {
+          top: { style: 'thin', color: { argb: 'FFF59E0B' } },
+          bottom: { style: 'double', color: { argb: 'FFB45309' } },
+          left: { style: 'thin', color: { argb: 'FFF59E0B' } },
+          right: { style: 'thin', color: { argb: 'FFF59E0B' } }
+        };
+      }
+      currentRowNum++;
+
+      // Riga di ringraziamento conclusivo (identica al modello originale)
+      worksheet.getRow(currentRowNum).height = 10;
+      currentRowNum++;
+
+      const footerRow = worksheet.getRow(currentRowNum);
+      footerRow.height = 24;
+      worksheet.mergeCells(`A${currentRowNum}:I${currentRowNum}`);
+      const fCell = footerRow.getCell(1);
+      fCell.value = "Grazie per aver scelto Maglia d'Oro! — Qualità & Passione";
+      fCell.font = { name: 'Segoe UI', size: 9, italic: true, color: { argb: 'FF64748B' } };
+      fCell.alignment = { vertical: 'middle', horizontal: 'center' };
+
+      const filename = buildCustomerOrderExcelFilename(order);
+
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename.replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      if (missingImages.length > 0) {
+        res.setHeader('X-Missing-Product-Images', encodeURIComponent(JSON.stringify(missingImages)));
+      }
+
+      const tempExportPath = path.join(os.tmpdir(), `single_order_${id}_${Date.now()}_${Math.random().toString(36).substring(7)}.xlsx`);
+      try {
+        await workbook.xlsx.writeFile(tempExportPath);
+        if (typeof normalizeWorkbookDrawingML === 'function') {
+          await normalizeWorkbookDrawingML(tempExportPath);
+        }
+        const fileBuffer = fs.readFileSync(tempExportPath);
+        res.setHeader('Content-Length', fileBuffer.length);
+        return res.send(fileBuffer);
+      } finally {
+        try {
+          if (fs.existsSync(tempExportPath)) {
+            fs.unlinkSync(tempExportPath);
+          }
+        } catch (cleanErr) {}
+      }
+    } catch (err) {
+      return res.status(500).json({ success: false, error: `Errore generazione Excel ordine singolo: ${err.message}` });
+    }
+  });
+
+  app.get('/api/admin/single-orders/:id/excel-fornitore', adminAuthMiddleware, async (req, res) => {
+    const supabaseAdmin = requireServiceRoleClient(res);
+    if (!supabaseAdmin) return;
+
+    if (typeof generaExcelLotto !== 'function') {
+      return res.status(500).json({ success: false, error: 'Motore esportazione Excel fornitore non disponibile sul server.' });
+    }
+
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return res.status(400).json({ success: false, error: 'ID ordine singolo non valido.' });
+      }
+
+      const { data: order, error } = await supabaseAdmin
+        .from('single_orders')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+
+      if (error) {
+        return res.status(500).json({ success: false, error: `Errore lettura ordine singolo: ${error.message}` });
+      }
+      if (!order) {
+        return res.status(404).json({ success: false, error: 'Ordine singolo non trovato.' });
+      }
+
+      let resolvedClienteNome = cleanText(order.cliente_nome, 120);
+      let resolvedClienteCognome = cleanText(order.cliente_cognome, 120);
+      if (order.client_id && (!resolvedClienteNome || !resolvedClienteCognome)) {
+        try {
+          const { data: cli } = await supabaseAdmin
+            .from('clients')
+            .select('id, nome, cognome')
+            .eq('id', Number(order.client_id))
+            .maybeSingle();
+          if (cli) {
+            if (!resolvedClienteNome) resolvedClienteNome = cleanText(cli.nome, 120);
+            if (!resolvedClienteCognome) resolvedClienteCognome = cleanText(cli.cognome, 120);
+          }
+        } catch (e) {}
+      }
+
+      const orderWithCustomerName = {
+        ...order,
+        cliente_nome: resolvedClienteNome,
+        cliente_cognome: resolvedClienteCognome
+      };
+
+      // Arricchimento non distruttivo delle immagini galleria e riferimenti catalogo per gli articoli dell'ordine singolo
+      const prodByIdMap = new Map();
+      const prodByLegacyIdMap = new Map();
+      const prodByVersioneMap = new Map();
+      const prodBySquadraMap = new Map();
+      const accByIdMap = new Map();
+      let allProducts = [];
+
+      try {
+        const localProds = typeof getLocalProducts === 'function' ? getLocalProducts() : [];
+        const localAccs = typeof getLocalAccessories === 'function' ? getLocalAccessories() : [];
+        let supaProds = [];
+        try {
+          const { data: dbProds, error: dbProdsErr } = await fetchAllRowsPaginated(() =>
+            supabaseAdmin
+              .from('products')
+              .select('*')
+              .order('id', { ascending: true })
+          );
+          if (!dbProdsErr && Array.isArray(dbProds) && dbProds.length > 0) {
+            supaProds = dbProds;
+          }
+        } catch (e) {}
+        if (supaProds.length === 0 && typeof getAllProductsFromSupabase === 'function') {
+          try {
+            supaProds = await getAllProductsFromSupabase(supabaseAdmin);
+          } catch (e) {}
+        }
+
+        const rawCatalog = Array.isArray(supaProds) && supaProds.length > 0 ? supaProds : localProds;
+        const normalizedCatalog = typeof buildNormalizedProductsList === 'function'
+          ? buildNormalizedProductsList(rawCatalog)
+          : rawCatalog;
+
+        allProducts = Array.isArray(normalizedCatalog) ? normalizedCatalog : [];
+
+        for (const p of allProducts) {
+          if (!p || typeof p !== 'object') continue;
+          if (p.id !== undefined && p.id !== null) prodByIdMap.set(String(p.id).trim(), p);
+          if (p.legacy_id !== undefined && p.legacy_id !== null) prodByLegacyIdMap.set(String(p.legacy_id).trim(), p);
+          if (p.versione) {
+            const vKey = normalizeCatalogMatchKey(p.versione);
+            if (vKey && !prodByVersioneMap.has(vKey)) prodByVersioneMap.set(vKey, p);
+          }
+          if (p.nome) {
+            const nKey = normalizeCatalogMatchKey(p.nome);
+            if (nKey && !prodByVersioneMap.has(nKey)) prodByVersioneMap.set(nKey, p);
+          }
+          if (p.squadra) {
+            const sKey = normalizeCatalogMatchKey(p.squadra);
+            if (sKey && !prodBySquadraMap.has(sKey)) prodBySquadraMap.set(sKey, p);
+          }
+        }
+
+        for (const acc of (Array.isArray(localAccs) ? localAccs : [])) {
+          if (!acc || typeof acc !== 'object') continue;
+          if (acc.id !== undefined && acc.id !== null) accByIdMap.set(String(acc.id).trim(), acc);
+          const aName = normalizeCatalogMatchKey(acc.versione || acc.nome || acc.squadra || '');
+          if (aName && !prodByVersioneMap.has(aName)) prodByVersioneMap.set(aName, acc);
+        }
+      } catch (catErr) {
+        console.warn('⚠️ Avviso caricamento catalogo per Excel Fornitore Ordine Singolo:', catErr.message);
+      }
+
+      const findCatalogProductForSupplierItem = (c, itemName) => {
+        if (!c && !itemName) return null;
+        const isAccItem = c && (c.tipo_catalogo === 'accessori' || (c.accessory_id !== undefined && c.accessory_id !== null));
+        if (isAccItem) {
+          const accKey = String(c.accessory_id ?? c.id ?? '').trim();
+          if (accKey && accByIdMap.has(accKey)) return accByIdMap.get(accKey);
+        }
+        if (c && c.id !== undefined && c.id !== null && prodByIdMap.has(String(c.id).trim())) {
+          return prodByIdMap.get(String(c.id).trim());
+        }
+        if (c && c.legacy_id !== undefined && c.legacy_id !== null && prodByLegacyIdMap.has(String(c.legacy_id).trim())) {
+          return prodByLegacyIdMap.get(String(c.legacy_id).trim());
+        }
+        if (c && c.id !== undefined && c.id !== null && prodByLegacyIdMap.has(String(c.id).trim())) {
+          return prodByLegacyIdMap.get(String(c.id).trim());
+        }
+        const candidateNames = [c?.versione, c?.titolo, c?.nome, c?.squadra, itemName]
+          .map(v => String(v || '').replace(/^\[?\d+x\s*\]?\s*/i, '').replace(/^\[|\]$/g, '').trim())
+          .filter(Boolean);
+        for (const cand of candidateNames) {
+          const key = normalizeCatalogMatchKey(cand);
+          if (key && prodByVersioneMap.has(key)) return prodByVersioneMap.get(key);
+        }
+        for (const cand of candidateNames) {
+          const key = normalizeCatalogMatchKey(cand);
+          if (key && prodBySquadraMap.has(key)) return prodBySquadraMap.get(key);
+        }
+        for (const cand of candidateNames) {
+          const key = normalizeCatalogMatchKey(cand);
+          if (!key || key.length < 4) continue;
+          const fuzzy = allProducts.find(p => {
+            const vNorm = normalizeCatalogMatchKey(p.versione || p.nome || '');
+            return vNorm && (vNorm === key || vNorm.includes(key) || key.includes(vNorm));
+          });
+          if (fuzzy) return fuzzy;
+        }
+        return null;
+      };
+
+      let rawCart = [];
+      if (Array.isArray(order.carrello)) {
+        rawCart = order.carrello;
+      } else if (typeof order.carrello === 'string' && order.carrello.trim()) {
+        try {
+          const parsed = JSON.parse(order.carrello);
+          if (Array.isArray(parsed)) rawCart = parsed;
+        } catch (e) {}
+      }
+
+      const orderFallbackImg = cleanImageUrlForCustomerExcel(order.foto);
+      const adaptedCart = (Array.isArray(rawCart) ? rawCart : []).map((c) => {
+        if (!c || typeof c !== 'object') return c;
+        const itemCopy = { ...c };
+        const rawItemName = String(c.versione || c.titolo || c.squadra || c.nome || c.prodotto || '').trim();
+        const matchedProd = findCatalogProductForSupplierItem(c, rawItemName);
+
+        if (!itemCopy.squadra && rawItemName) {
+          itemCopy.squadra = rawItemName;
+        }
+        if (matchedProd) {
+          if (itemCopy.id === undefined || itemCopy.id === null || String(itemCopy.id).trim() === '') {
+            if (matchedProd.id !== undefined && matchedProd.id !== null) {
+              itemCopy.id = matchedProd.id;
+            }
+          }
+          if (itemCopy.legacy_id === undefined && matchedProd.legacy_id !== undefined && matchedProd.legacy_id !== null) {
+            itemCopy.legacy_id = matchedProd.legacy_id;
+          }
+        }
+
+        const ownImg = cleanImageUrlForCustomerExcel(c.imgUrl || c.immagine || c.image || c.foto);
+        const catalogMainImg = resolveProductMainGalleryImage(matchedProd);
+        const resolvedImg = ownImg || catalogMainImg || (rawCart.length === 1 ? orderFallbackImg : '');
+        if (resolvedImg) {
+          itemCopy.imgUrl = resolvedImg;
+          if (!itemCopy.immagine) itemCopy.immagine = resolvedImg;
+        }
+
+        if (
+          itemCopy.prezzo_fornitore === undefined &&
+          itemCopy.costo_fornitore_unitario_usd !== undefined &&
+          itemCopy.costo_fornitore_unitario_usd !== '' &&
+          !Number.isNaN(Number(itemCopy.costo_fornitore_unitario_usd)) &&
+          Number(itemCopy.costo_fornitore_unitario_usd) > 0
+        ) {
+          itemCopy.prezzo_fornitore = Number(itemCopy.costo_fornitore_unitario_usd);
+        }
+
+        return itemCopy;
+      });
+
+      const adaptedOrderForLottoEngine = {
+        ...orderWithCustomerName,
+        id: order.id,
+        nome: [resolvedClienteNome, resolvedClienteCognome].filter(Boolean).join(' ') || 'Cliente',
+        telefono: cleanText(order.cliente_telefono || '', 60),
+        data: order.data_ordine || order.created_at || new Date().toISOString(),
+        status: 'Attivo',
+        stato: 'Attivo',
+        carrello: adaptedCart,
+        squadra: order.squadra || '',
+        taglia: order.taglia || '',
+        personalizzazione: order.personalizzazione || '',
+        foto: orderFallbackImg || order.foto || ''
+      };
+
+      const settings = typeof getSettings === 'function' ? getSettings() : {};
+      const orderSupplier = Number(order.fornitore_id) === 2
+        ? 2
+        : (Number(order.fornitore_id) === 1 ? 1 : (Number(settings?.fornitore_attivo || 1) === 2 ? 2 : 1));
+
+      const filename = buildSupplierOrderExcelFilename(orderWithCustomerName);
+      const tempExportPath = path.join(
+        os.tmpdir(),
+        `single_order_fornitore_${id}_${Date.now()}_${Math.random().toString(36).substring(7)}.xlsx`
+      );
+
+      try {
+        await generaExcelLotto(order.order_number || id, [adaptedOrderForLottoEngine], tempExportPath, {
+          supplier: orderSupplier,
+          settings
+        });
+
+        const fileBuffer = fs.readFileSync(tempExportPath);
+        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        res.setHeader('Content-Disposition', `attachment; filename="${filename.replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.setHeader('Content-Length', fileBuffer.length);
+        return res.send(fileBuffer);
+      } finally {
+        try {
+          if (fs.existsSync(tempExportPath)) {
+            fs.unlinkSync(tempExportPath);
+          }
+        } catch (cleanErr) {}
+      }
+    } catch (err) {
+      return res.status(500).json({ success: false, error: `Errore generazione Excel fornitore ordine singolo: ${err.message}` });
     }
   });
 
@@ -1248,10 +2518,13 @@ export function setupSingleOrderEndpoints(app, helpers) {
         sourceOrder = src || null;
       }
 
+      const resolvedPaese = cleanText(order.paese || order.nazione || client?.paese || client?.nazione || '', 120);
+
       return res.json({
         success: true,
         order: {
           ...order,
+          paese: resolvedPaese,
           origine: normalizeSingleOrderOrigin(order)
         },
         client,
@@ -1273,6 +2546,7 @@ export function setupSingleOrderEndpoints(app, helpers) {
       let cliente_cognome = cleanText(body.cliente_cognome, 150);
       let cliente_telefono = cleanText(body.cliente_telefono, 60);
       let indirizzo = cleanText(body.indirizzo, 250);
+      let paese = cleanText(body.paese !== undefined ? body.paese : body.nazione, 120);
       let cap = cleanText(body.cap, 20);
       let citta = cleanText(body.citta, 120);
       let provincia = cleanText(body.provincia, 40).toUpperCase();
@@ -1289,6 +2563,7 @@ export function setupSingleOrderEndpoints(app, helpers) {
             cognome: cliente_cognome,
             telefono: cliente_telefono,
             indirizzo,
+            paese,
             cap,
             citta,
             provincia,
@@ -1314,6 +2589,7 @@ export function setupSingleOrderEndpoints(app, helpers) {
         if (!cliente_cognome) cliente_cognome = cleanText(existingClient.cognome, 150);
         if (!cliente_telefono) cliente_telefono = cleanText(existingClient.telefono, 60);
         if (!indirizzo) indirizzo = cleanText(existingClient.indirizzo, 250);
+        if (!paese) paese = cleanText(existingClient.paese || existingClient.nazione, 120);
         if (!cap) cap = cleanText(existingClient.cap, 20);
         if (!citta) citta = cleanText(existingClient.citta, 120);
         if (!provincia) provincia = cleanText(existingClient.provincia, 40).toUpperCase();
@@ -1347,6 +2623,7 @@ export function setupSingleOrderEndpoints(app, helpers) {
         cliente_cognome,
         cliente_telefono,
         indirizzo,
+        paese,
         cap,
         citta,
         provincia,
@@ -1470,6 +2747,9 @@ export function setupSingleOrderEndpoints(app, helpers) {
         cliente_cognome: body.cliente_cognome !== undefined ? cleanText(body.cliente_cognome, 150) : existing.cliente_cognome,
         cliente_telefono: body.cliente_telefono !== undefined ? cleanText(body.cliente_telefono, 60) : existing.cliente_telefono,
         indirizzo: body.indirizzo !== undefined ? cleanText(body.indirizzo, 250) : existing.indirizzo,
+        paese: (body.paese !== undefined || body.nazione !== undefined)
+          ? cleanText(body.paese !== undefined ? body.paese : body.nazione, 120)
+          : (existing.paese ?? ''),
         cap: body.cap !== undefined ? cleanText(body.cap, 20) : existing.cap,
         citta: body.citta !== undefined ? cleanText(body.citta, 120) : existing.citta,
         provincia: body.provincia !== undefined ? cleanText(body.provincia, 40).toUpperCase() : existing.provincia,
@@ -1720,7 +3000,7 @@ export function setupSingleOrderEndpoints(app, helpers) {
       let suggestedClients = [];
       const { data: allClients } = await supabaseAdmin
         .from('clients')
-        .select('id, nome, cognome, telefono, indirizzo, cap, citta, provincia, instagram')
+        .select('id, nome, cognome, telefono, indirizzo, paese, cap, citta, provincia, instagram')
         .order('created_at', { ascending: false });
 
       if (Array.isArray(allClients)) {
@@ -1925,6 +3205,35 @@ export function setupSingleOrderEndpoints(app, helpers) {
         }
 
         let createdSingleOrder = rpcData.single_order || null;
+        let createdClient = rpcData.client || null;
+
+        if (snapshot.paese && createdSingleOrder && createdSingleOrder.id) {
+          const { data: updatedSingleWithPaese } = await supabaseAdmin
+            .from('single_orders')
+            .update({ paese: snapshot.paese })
+            .eq('id', createdSingleOrder.id)
+            .select('*')
+            .maybeSingle();
+          if (updatedSingleWithPaese) {
+            createdSingleOrder = updatedSingleWithPaese;
+          } else {
+            createdSingleOrder.paese = snapshot.paese;
+          }
+        }
+        if (snapshot.paese && createdClient && createdClient.id) {
+          const { data: updatedClientWithPaese } = await supabaseAdmin
+            .from('clients')
+            .update({ paese: snapshot.paese })
+            .eq('id', createdClient.id)
+            .select('*')
+            .maybeSingle();
+          if (updatedClientWithPaese) {
+            createdClient = updatedClientWithPaese;
+          } else {
+            createdClient.paese = snapshot.paese;
+          }
+        }
+
         if (createdSingleOrder && !createdSingleOrder.order_number && createdSingleOrder.id) {
           const { data: refreshedSingle } = await supabaseAdmin
             .from('single_orders')
@@ -1939,7 +3248,7 @@ export function setupSingleOrderEndpoints(app, helpers) {
         return res.status(201).json({
           success: true,
           single_order: createdSingleOrder,
-          client: rpcData.client || null
+          client: createdClient
         });
       }
 
@@ -2006,6 +3315,7 @@ export function setupSingleOrderEndpoints(app, helpers) {
           cliente_cognome: snapshot.cliente_cognome,
           cliente_telefono: snapshot.cliente_telefono,
           indirizzo: snapshot.indirizzo,
+          paese: snapshot.paese,
           cap: snapshot.cap,
           citta: snapshot.citta,
           provincia: snapshot.provincia,

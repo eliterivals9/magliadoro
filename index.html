@@ -2231,12 +2231,99 @@ body {
             border: 1px solid #E8E7E2 !important;
             border-radius: 16px !important;
             box-shadow: 0 16px 40px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.04) !important;
-            padding: 40px !important;
+            padding: 36px 32px !important;
             width: 100% !important;
-            max-width: 440px !important;
+            max-width: 450px !important;
+            max-height: 92vh !important;
+            overflow-y: auto !important;
             position: relative !important;
             box-sizing: border-box !important;
             animation: apreModal 0.25s cubic-bezier(0.16, 1, 0.3, 1) !important;
+        }
+        #modal-personalizza .modal-personalizza-media-box {
+            margin: -8px 0 18px 0 !important;
+            background: #FAF9F6 !important;
+            border: 1px solid #E8E7E2 !important;
+            border-radius: 12px !important;
+            padding: 12px !important;
+            display: flex !important;
+            flex-direction: column !important;
+            align-items: center !important;
+            gap: 10px !important;
+        }
+        #modal-personalizza .modal-personalizza-img-stage {
+            position: relative !important;
+            width: 100% !important;
+            height: 175px !important;
+            display: flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            cursor: zoom-in !important;
+            overflow: hidden !important;
+            border-radius: 8px !important;
+        }
+        #modal-personalizza .modal-personalizza-img-stage img {
+            max-width: 100% !important;
+            max-height: 100% !important;
+            width: auto !important;
+            height: auto !important;
+            object-fit: contain !important;
+            display: block !important;
+        }
+        #modal-personalizza .modal-personalizza-zoom-pill {
+            position: absolute !important;
+            bottom: 6px !important;
+            right: 6px !important;
+            background: rgba(17, 17, 17, 0.78) !important;
+            color: #FFFFFF !important;
+            font-size: 11px !important;
+            font-weight: 700 !important;
+            padding: 4px 8px !important;
+            border-radius: 6px !important;
+            pointer-events: none !important;
+        }
+        #modal-personalizza .modal-personalizza-thumbs {
+            display: flex !important;
+            flex-wrap: wrap !important;
+            gap: 6px !important;
+            justify-content: center !important;
+            width: 100% !important;
+        }
+        #modal-personalizza .modal-personalizza-thumb-btn {
+            width: 46px !important;
+            height: 46px !important;
+            padding: 3px !important;
+            border-radius: 8px !important;
+            border: 2px solid #E8E7E2 !important;
+            background: #FFFFFF !important;
+            cursor: pointer !important;
+            display: flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            overflow: hidden !important;
+            transition: border-color 0.15s ease !important;
+        }
+        #modal-personalizza .modal-personalizza-thumb-btn.active {
+            border-color: #D6A43A !important;
+        }
+        #modal-personalizza .modal-personalizza-thumb-btn img {
+            width: 100% !important;
+            height: 100% !important;
+            object-fit: contain !important;
+        }
+        .card-multi-foto-badge {
+            position: absolute !important;
+            bottom: 10px !important;
+            left: 10px !important;
+            z-index: 6 !important;
+            background: rgba(17, 17, 17, 0.78) !important;
+            color: #FFFFFF !important;
+            font-size: 11px !important;
+            font-weight: 700 !important;
+            padding: 3px 7px !important;
+            border-radius: 6px !important;
+            letter-spacing: 0.2px !important;
+            pointer-events: none !important;
         }
         #modal-personalizza .btn-chiudi-modal {
             position: absolute !important;
@@ -15016,6 +15103,14 @@ body {
             <h4 id="modal-titolo-squadra">Maglia Ufficiale</h4>
             <div class="sottotitolo">Rendi unica la maglia inserendo i tuoi dettagli preferiti</div>
 
+            <div class="modal-personalizza-media-box" id="modal-personalizza-media-box" style="display: none;">
+                <div class="modal-personalizza-img-stage" id="modal-personalizza-img-stage" role="button" tabindex="0" onclick="apriZoomDaModalePersonalizza(event)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();apriZoomDaModalePersonalizza(event);}" aria-label="Ingrandisci immagine prodotto">
+                    <img id="modal-personalizza-img" src="" alt="Anteprima Maglia">
+                    <span class="modal-personalizza-zoom-pill">🔍 Ingrandisci</span>
+                </div>
+                <div class="modal-personalizza-thumbs" id="modal-personalizza-thumbs" style="display: none;"></div>
+            </div>
+
             <div class="gruppo-form" id="gruppo-modal-taglia">
                 <label id="label-modal-taglia" for="modal-taglia">SELEZIONA TAGLIA</label>
                 <select id="modal-taglia">
@@ -15653,7 +15748,41 @@ body {
         }
         window.chiudiZoomImmagine = chiudiZoomImmagine;
 
-        function apriLightbox(eventOrSrc, srcOrTitle, maybeTitle) {
+        function ottieniGalleriaProdottoDaCatalogo(idProdotto, legacyIdProdotto, fallbackSrc, title) {
+            const lista = Array.isArray(window.databaseProdotti) ? window.databaseProdotti : (typeof databaseProdotti !== 'undefined' && Array.isArray(databaseProdotti) ? databaseProdotti : []);
+            let prod = null;
+            if (idProdotto || legacyIdProdotto) {
+                prod = lista.find(p => (idProdotto && String(p.id) === String(idProdotto)) || (legacyIdProdotto && String(p.legacy_id) === String(legacyIdProdotto))) || null;
+            }
+            if (!prod && fallbackSrc) {
+                const cleanFallback = String(fallbackSrc).split('#')[0];
+                prod = lista.find(p => {
+                    const imgMatch = p.immagine && String(p.immagine).split('#')[0] === cleanFallback;
+                    const thumbMatch = p.immagine_thumbnail && String(p.immagine_thumbnail).split('#')[0] === cleanFallback;
+                    return imgMatch || thumbMatch;
+                }) || null;
+            }
+            const rawImgs = [];
+            if (prod && Array.isArray(prod.immagini) && prod.immagini.length > 0) {
+                prod.immagini.forEach(item => {
+                    const u = typeof item === 'string' ? item : (item && (item.url || item.src));
+                    if (u && !rawImgs.includes(u)) rawImgs.push(u);
+                });
+            }
+            if (prod && prod.immagine && !rawImgs.includes(prod.immagine)) {
+                rawImgs.unshift(prod.immagine);
+            }
+            if (rawImgs.length === 0 && fallbackSrc) {
+                rawImgs.push(fallbackSrc);
+            }
+            return rawImgs.map((u, idx) => ({
+                src: u,
+                alt: title ? (rawImgs.length > 1 ? `${title} (${idx + 1}/${rawImgs.length})` : title) : 'Dettaglio Maglia'
+            }));
+        }
+        window.ottieniGalleriaProdottoDaCatalogo = ottieniGalleriaProdottoDaCatalogo;
+
+        function apriLightbox(eventOrSrc, srcOrTitle, maybeTitle, idProdotto, legacyIdProdotto) {
             let src = '';
             let title = '';
             let evt = null;
@@ -15667,8 +15796,9 @@ body {
             } else {
                 src = srcOrTitle || '';
             }
-            if (src && typeof apriZoomImmagine === 'function') {
-                apriZoomImmagine(src, evt, title);
+            const gallery = ottieniGalleriaProdottoDaCatalogo(idProdotto, legacyIdProdotto, src, title);
+            if (gallery.length > 0 && typeof apriZoomImmagine === 'function') {
+                apriZoomImmagine(gallery, 0, evt, title);
             }
         }
         window.apriLightbox = apriLightbox;
@@ -21189,7 +21319,7 @@ for (const cat in hierarchy) {
 
         window.nuoviArriviDragMoved = false;
 
-        function gestisciClickFotoNuoviArrivi(src, alt, event) {
+        function gestisciClickFotoNuoviArrivi(src, alt, event, idProdotto, legacyIdProdotto) {
             if (event) {
                 if (typeof event.stopPropagation === 'function') event.stopPropagation();
             }
@@ -21197,7 +21327,10 @@ for (const cat in hierarchy) {
                 return;
             }
             if (typeof apriZoomImmagine === 'function') {
-                apriZoomImmagine(src, event, alt);
+                const gallery = typeof ottieniGalleriaProdottoDaCatalogo === 'function'
+                    ? ottieniGalleriaProdottoDaCatalogo(idProdotto, legacyIdProdotto, src, alt)
+                    : [{ src, alt }];
+                apriZoomImmagine(gallery.length > 0 ? gallery : src, 0, event, alt);
             }
         }
         window.gestisciClickFotoNuoviArrivi = gestisciClickFotoNuoviArrivi;
@@ -21208,7 +21341,9 @@ for (const cat in hierarchy) {
             const legacyIdProdotto = p.legacy_id || '';
             const nome = p.nome || p.versione || 'Maglia Calcio';
             const fallbackImg = 'https://placehold.co/280x280/FAF9F6/111111?text=' + encodeURIComponent(nome);
-            const immagineDaUsare = p.immagine ? p.immagine : fallbackImg;
+            const immaginePrincipale = p.immagine ? p.immagine : fallbackImg;
+            const immagineCard = p.immagine_thumbnail || immaginePrincipale;
+            const galleryCount = Array.isArray(p.immagini) && p.immagini.length > 1 ? p.immagini.length : 1;
             const prezzoNum = p.prezzo && !isNaN(Number(p.prezzo)) ? Number(p.prezzo) : 23.99;
             const prezzoFormatted = prezzoNum.toFixed(2).replace('.', ',') + ' €';
 
@@ -21226,7 +21361,7 @@ for (const cat in hierarchy) {
             const heartIcon = isSaved ? '❤️' : '🤍';
 
             const safeNome = nome.replace(/'/g, "\\'").replace(/"/g, '&quot;');
-            const safeImg = immagineDaUsare.replace(/'/g, "\\'");
+            const safeImg = immaginePrincipale.replace(/'/g, "\\'");
             const safeTarget = (p.target || '').replace(/'/g, "\\'");
             const safeCat = (p.categoria || '').replace(/'/g, "\\'");
 
@@ -21240,12 +21375,13 @@ for (const cat in hierarchy) {
                          role="button" 
                          ${tabAttr ? tabAttr : 'tabindex="0"'} 
                          aria-label="Visualizza e ingrandisci foto di ${safeNome}" 
-                         onclick="gestisciClickFotoNuoviArrivi('${safeImg}', '${safeNome}', event)"
-                         onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();gestisciClickFotoNuoviArrivi('${safeImg}', '${safeNome}', event);}">
+                         onclick="gestisciClickFotoNuoviArrivi('${safeImg}', '${safeNome}', event, '${idProdotto}', '${legacyIdProdotto}')"
+                         onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();gestisciClickFotoNuoviArrivi('${safeImg}', '${safeNome}', event, '${idProdotto}', '${legacyIdProdotto}');}">
                         <button class="card-heart-btn" id="${heartBtnId}" ${tabAttr} onclick="if(window.nuoviArriviDragMoved)return;toggleWishlist('${idProdotto}', event)" title="${isSaved ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}">
                             ${heartIcon}
                         </button>
-                        <img src="${immagineDaUsare}" alt="${safeNome}" class="card-prodotto-foto" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='https://placehold.co/280x280/FAF9F6/111111?text=Kit+Calcio'">
+                        <img src="${immagineCard}" alt="${safeNome}" class="card-prodotto-foto" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='${safeImg}';">
+                        ${galleryCount > 1 ? `<span class="card-multi-foto-badge" aria-hidden="true" title="${galleryCount} fotografie disponibili">📷 ${galleryCount}</span>` : ''}
                         <span class="card-foto-zoom-badge" aria-hidden="true" title="Ingrandisci immagine">
                             <span class="material-icons" style="font-size: 16px;">zoom_in</span>
                         </span>
@@ -24650,7 +24786,7 @@ function renderizzaProdottiSquadraConFiltri() {
         });
 
         function parseImageTransform(url) {
-            const defaults = { zoom: 1.05, x: 0, y: 0 };
+            const defaults = { zoom: 1.0, x: 0, y: 0 };
             if (!url) return defaults;
             try {
                 const hashIndex = url.indexOf('#');
@@ -24659,7 +24795,7 @@ function renderizzaProdottiSquadraConFiltri() {
                 const params = new URLSearchParams(hash);
                 if (params.has('zoom') || params.has('x') || params.has('y')) {
                     return {
-                        zoom: parseFloat(params.get('zoom')) || 1.05,
+                        zoom: parseFloat(params.get('zoom')) || 1.0,
                         x: parseFloat(params.get('x')) || 0,
                         y: parseFloat(params.get('y')) || 0
                     };
@@ -24689,6 +24825,12 @@ function renderizzaProdottiSquadraConFiltri() {
         function renderizzaCardHTML(nome, img, tag, prezzoInput = 23.99, mostraScontoInput = false, testoBadgeInput = "", categoria = "", idProdotto = "", legacyIdProdotto = "", targetProdotto = "", lazyLoad = true, usaVarianteEditoriale = true) {
             const fallbackImg = 'https://placehold.co/240x240/eaeef3/1e293b?text=' + encodeURIComponent(nome);
             const immagineDaUsare = img ? img : fallbackImg;
+            const listaCatalogo = typeof databaseProdotti !== 'undefined' && Array.isArray(databaseProdotti) ? databaseProdotti : [];
+            const prodObj = (idProdotto || legacyIdProdotto)
+                ? listaCatalogo.find(item => (idProdotto && String(item.id) === String(idProdotto)) || (legacyIdProdotto && String(item.legacy_id) === String(legacyIdProdotto))) || null
+                : null;
+            const immagineCard = (prodObj && prodObj.immagine_thumbnail) ? prodObj.immagine_thumbnail : immagineDaUsare;
+            const galleryCount = prodObj && Array.isArray(prodObj.immagini) && prodObj.immagini.length > 1 ? prodObj.immagini.length : 1;
             
             let prezzo = 23.99;
             let mostraSconto = false;
@@ -24787,11 +24929,12 @@ function renderizzaProdottiSquadraConFiltri() {
                              role="button" 
                              tabindex="0" 
                              aria-label="Visualizza e ingrandisci foto di ${safeNome}" 
-                             onclick="apriLightbox(event, '${safeImg}', '${safeNome}')"
-                             onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();apriLightbox(event, '${safeImg}', '${safeNome}');}">
+                             onclick="apriLightbox(event, '${safeImg}', '${safeNome}', '${idProdotto}', '${legacyIdProdotto}')"
+                             onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();apriLightbox(event, '${safeImg}', '${safeNome}', '${idProdotto}', '${legacyIdProdotto}');}">
                             ${heartButtonHtml}
                             ${htmlBadge}
-                            <img src="${immagineDaUsare}" alt="${safeNome}" class="card-prodotto-foto foto-maglia" loading="${lazyLoad ? 'lazy' : 'eager'}" decoding="async" ${lazyLoad ? '' : 'fetchpriority="high"'} onerror="this.onerror=null;this.src='https://placehold.co/280x280/FAF9F6/111111?text=Kit+Calcio'">
+                            <img src="${immagineCard}" alt="${safeNome}" class="card-prodotto-foto foto-maglia" loading="${lazyLoad ? 'lazy' : 'eager'}" decoding="async" ${lazyLoad ? '' : 'fetchpriority="high"'} onerror="this.onerror=null;this.src='${safeImg}';">
+                            ${galleryCount > 1 ? `<span class="card-multi-foto-badge" aria-hidden="true" title="${galleryCount} fotografie disponibili">📷 ${galleryCount}</span>` : ''}
                             <span class="card-foto-zoom-badge" aria-hidden="true" title="Ingrandisci immagine">
                                 <span class="material-icons" style="font-size: 16px;">zoom_in</span>
                             </span>
@@ -24820,8 +24963,9 @@ function renderizzaProdottiSquadraConFiltri() {
                 <div class="card-maglia">
                     ${htmlBadge}
                     ${heartButtonHtml}
-                    <div class="contenitore-foto" onclick="apriLightbox(event, '${immagineDaUsare.replace(/'/g, "\\'")}', '${nome.replace(/'/g, "\\'")}')" style="cursor: pointer; overflow: hidden; position: relative;">
-                         <img src="${immagineDaUsare}" alt="${nome}" class="foto-maglia" loading="${lazyLoad ? 'lazy' : 'eager'}" decoding="async" ${lazyLoad ? '' : 'fetchpriority="high"'} width="240" height="240" style="transform:translate3d(${transform.x}%,${transform.y}%,0) scale(${transform.zoom}); width:100%; height:100%; object-fit:cover; aspect-ratio: 1/1;" onerror="this.onerror=null;this.src='https://placehold.co/240x240/eaeef3/1e293b?text=Kit+Calcio'">
+                    <div class="contenitore-foto" onclick="apriLightbox(event, '${immagineDaUsare.replace(/'/g, "\\'")}', '${nome.replace(/'/g, "\\'")}', '${idProdotto}', '${legacyIdProdotto}')" style="cursor: pointer; overflow: hidden; position: relative;">
+                         <img src="${immagineCard}" alt="${nome}" class="foto-maglia" loading="${lazyLoad ? 'lazy' : 'eager'}" decoding="async" ${lazyLoad ? '' : 'fetchpriority="high"'} width="240" height="240" style="transform:translate3d(${transform.x}%,${transform.y}%,0) scale(${transform.zoom}); width:100%; height:100%; object-fit:contain; aspect-ratio: 1/1;" onerror="this.onerror=null;this.src='${immagineDaUsare.replace(/'/g, "\\'")}';">
+                         ${galleryCount > 1 ? `<span class="card-multi-foto-badge" aria-hidden="true" title="${galleryCount} fotografie disponibili">📷 ${galleryCount}</span>` : ''}
                     </div>
                     <div class="info-maglia">
                         <div class="testo-info">
@@ -24837,11 +24981,13 @@ function renderizzaProdottiSquadraConFiltri() {
         }
         window.renderizzaCardHTML = renderizzaCardHTML;
 
-        function apriLightbox(eventOrSrc, srcOrTitle, maybeTitle) {
+        function apriLightbox(eventOrSrc, srcOrTitle, maybeTitle, idProdotto, legacyIdProdotto) {
             let src = '';
             let title = '';
+            let evt = null;
             if (eventOrSrc && typeof eventOrSrc === 'object' && typeof eventOrSrc.stopPropagation === 'function') {
                 eventOrSrc.stopPropagation();
+                evt = eventOrSrc;
                 src = srcOrTitle;
                 title = maybeTitle || '';
             } else if (typeof eventOrSrc === 'string') {
@@ -24850,8 +24996,11 @@ function renderizzaProdottiSquadraConFiltri() {
             } else {
                 src = srcOrTitle || '';
             }
-            if (src && typeof apriZoomImmagine === 'function') {
-                apriZoomImmagine(src);
+            const gallery = typeof ottieniGalleriaProdottoDaCatalogo === 'function'
+                ? ottieniGalleriaProdottoDaCatalogo(idProdotto, legacyIdProdotto, src, title)
+                : (src ? [{ src, alt: title }] : []);
+            if (gallery.length > 0 && typeof apriZoomImmagine === 'function') {
+                apriZoomImmagine(gallery, 0, evt, title);
             }
         }
         window.apriLightbox = apriLightbox;
@@ -26808,6 +26957,19 @@ function renderizzaProdottiSquadraConFiltri() {
         let _modalPersonalizzaTriggerEl = null;
         let _isAggiungendoProdottoConfigurato = false;
 
+        function apriZoomDaModalePersonalizza(event) {
+            if (event) {
+                if (typeof event.stopPropagation === 'function') event.stopPropagation();
+                if (typeof event.preventDefault === 'function') event.preventDefault();
+            }
+            const gallery = Array.isArray(window._modalPersonalizzaGallery) ? window._modalPersonalizzaGallery : [];
+            const idx = Number.isFinite(window._modalPersonalizzaGalleryIdx) ? window._modalPersonalizzaGalleryIdx : 0;
+            if (gallery.length > 0 && typeof apriZoomImmagine === 'function') {
+                apriZoomImmagine(gallery, idx, event, window._modalPersonalizzaTitle || 'Anteprima Maglia');
+            }
+        }
+        window.apriZoomDaModalePersonalizza = apriZoomDaModalePersonalizza;
+
         function apriPersonalizzazione(nomeSquadra, urlImmagine, prezzo = 23.99, idProdotto = "", legacyIdProdotto = "", targetProdotto = "", categoriaProdotto = "", configFornitura = null) {
             if (window.nuoviArriviDragMoved) {
                 return;
@@ -26841,16 +27003,65 @@ function renderizzaProdottiSquadraConFiltri() {
             urlImmagineInConfigurazione = urlImmagine;
             prezzoBaseInConfigurazione = prezzo;
             prezzoOriginaleCatalogoInConfigurazione = Number(prezzo) || 23.99;
+            let prodottoModale = null;
             if (typeof databaseProdotti !== 'undefined' && Array.isArray(databaseProdotti)) {
-                const pFound = databaseProdotti.find(p => (idProdotto && String(p.id) === String(idProdotto)) || (legacyIdProdotto && String(p.legacy_id) === String(legacyIdProdotto)));
-                if (pFound && pFound.prezzo) {
-                    prezzoOriginaleCatalogoInConfigurazione = Number(pFound.prezzo);
+                prodottoModale = databaseProdotti.find(p => (idProdotto && String(p.id) === String(idProdotto)) || (legacyIdProdotto && String(p.legacy_id) === String(legacyIdProdotto))) || null;
+                if (prodottoModale && prodottoModale.prezzo) {
+                    prezzoOriginaleCatalogoInConfigurazione = Number(prodottoModale.prezzo);
                 }
             }
             idInConfigurazione = idProdotto;
             legacyIdInConfigurazione = legacyIdProdotto;
             categoriaInConfigurazione = categoriaProdotto;
             document.getElementById('modal-titolo-squadra').innerText = nomeSquadra;
+
+            // Popolamento Anteprima Fotografica & Galleria Multi-Foto nel Modal Personalizzazione
+            const mediaBox = document.getElementById('modal-personalizza-media-box');
+            const mediaImg = document.getElementById('modal-personalizza-img');
+            const mediaThumbs = document.getElementById('modal-personalizza-thumbs');
+            const galleriaModal = typeof ottieniGalleriaProdottoDaCatalogo === 'function'
+                ? ottieniGalleriaProdottoDaCatalogo(idProdotto, legacyIdProdotto, urlImmagine, nomeSquadra)
+                : (urlImmagine ? [{ src: urlImmagine, alt: nomeSquadra }] : []);
+            window._modalPersonalizzaGallery = galleriaModal;
+            window._modalPersonalizzaGalleryIdx = 0;
+            window._modalPersonalizzaTitle = nomeSquadra;
+
+            if (mediaBox && mediaImg) {
+                if (galleriaModal.length > 0) {
+                    mediaBox.style.display = 'flex';
+                    mediaImg.src = galleriaModal[0].src;
+                    mediaImg.alt = nomeSquadra || 'Anteprima Maglia';
+                    if (mediaThumbs) {
+                        if (galleriaModal.length > 1) {
+                            mediaThumbs.style.display = 'flex';
+                            mediaThumbs.innerHTML = '';
+                            galleriaModal.forEach((item, idx) => {
+                                const btn = document.createElement('button');
+                                btn.type = 'button';
+                                btn.className = 'modal-personalizza-thumb-btn' + (idx === 0 ? ' active' : '');
+                                btn.setAttribute('aria-label', `Foto ${idx + 1} di ${galleriaModal.length}`);
+                                const tImg = document.createElement('img');
+                                tImg.src = item.src;
+                                tImg.alt = item.alt || nomeSquadra;
+                                btn.appendChild(tImg);
+                                btn.onclick = function() {
+                                    window._modalPersonalizzaGalleryIdx = idx;
+                                    mediaImg.src = item.src;
+                                    Array.from(mediaThumbs.children).forEach((el, i) => {
+                                        el.classList.toggle('active', i === idx);
+                                    });
+                                };
+                                mediaThumbs.appendChild(btn);
+                            });
+                        } else {
+                            mediaThumbs.style.display = 'none';
+                            mediaThumbs.innerHTML = '';
+                        }
+                    }
+                } else {
+                    mediaBox.style.display = 'none';
+                }
+            }
             
             // Popolamento dinamico delle taglie
             const selectTaglia = document.getElementById('modal-taglia');

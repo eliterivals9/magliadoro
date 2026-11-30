@@ -105,6 +105,483 @@
     }
 
     // =========================================================================
+    // 0B. FORMATTAZIONE DATI SPEDIZIONE FORNITORE & EXPORT EXCEL
+    // =========================================================================
+    let currentPreviewShippingOrder = null;
+    let shippingBannerTimer = null;
+
+    function isTechnicalShippingCartLine(name) {
+        const s = String(name || '').trim().toLowerCase();
+        if (!s) return false;
+        return (
+            s === 'spedizione' ||
+            s === 'spese di spedizione' ||
+            s === 'costo spedizione' ||
+            s === 'spedizione standard' ||
+            s === 'spedizione espressa' ||
+            s.startsWith('spese di spedizione') ||
+            s.startsWith('spedizione (')
+        );
+    }
+
+    function parseSingleOrderItemCustomization(itemOrText, item = {}) {
+        const NONE_WORDS = new Set(['nessuna', 'nessuno', 'no', 'false', 'none', '', 'accessorio ufficiale', 'accessorio', 'accessori']);
+        let nome = '';
+        let numero = '';
+        const patches = [];
+
+        const pushPatch = (raw) => {
+            if (!raw) return;
+            const list = Array.isArray(raw) ? raw : String(raw).split(',');
+            for (const tok of list) {
+                const clean = String(tok || '').trim();
+                if (clean && !NONE_WORDS.has(clean.toLowerCase()) && !patches.includes(clean)) {
+                    patches.push(clean);
+                }
+            }
+        };
+
+        if (item && typeof item === 'object') {
+            const candNome = item.customName || item.nome_personalizzazione || (typeof item.nome === 'string' && item.nome !== item.squadra && item.nome !== item.versione ? item.nome : '');
+            if (candNome && !NONE_WORDS.has(String(candNome).trim().toLowerCase())) {
+                nome = String(candNome).trim();
+            }
+            const candNum = item.customNumber || item.numero_personalizzazione || item.numero;
+            if (candNum !== undefined && candNum !== null && !NONE_WORDS.has(String(candNum).trim().toLowerCase())) {
+                numero = String(candNum).trim();
+            }
+            if (Array.isArray(item.patches)) pushPatch(item.patches);
+            else if (item.customPatch || item.patch) pushPatch(item.customPatch || item.patch);
+
+            if (item.personalizzazione && typeof item.personalizzazione === 'object') {
+                if (item.personalizzazione.nome && !nome && !NONE_WORDS.has(String(item.personalizzazione.nome).trim().toLowerCase())) {
+                    nome = String(item.personalizzazione.nome).trim();
+                }
+                if (item.personalizzazione.numero !== undefined && !numero && !NONE_WORDS.has(String(item.personalizzazione.numero).trim().toLowerCase())) {
+                    numero = String(item.personalizzazione.numero).trim();
+                }
+                if (Array.isArray(item.personalizzazione.patches)) pushPatch(item.personalizzazione.patches);
+                else if (item.personalizzazione.patch) pushPatch(item.personalizzazione.patch);
+            }
+        }
+
+        let rawText = '';
+        if (typeof itemOrText === 'string') {
+            rawText = itemOrText.trim();
+        } else if (itemOrText && typeof itemOrText === 'object') {
+            if (itemOrText.nome && !nome && !NONE_WORDS.has(String(itemOrText.nome).trim().toLowerCase())) {
+                nome = String(itemOrText.nome).trim();
+            }
+            if (itemOrText.numero !== undefined && !numero && !NONE_WORDS.has(String(itemOrText.numero).trim().toLowerCase())) {
+                numero = String(itemOrText.numero).trim();
+            }
+            if (Array.isArray(itemOrText.patches)) pushPatch(itemOrText.patches);
+            else if (itemOrText.patch) pushPatch(itemOrText.patch);
+        }
+
+        const cleanedRaw = rawText.replace(/^(\d+)x\s*\[|\]$/gi, '').replace(/^\[|\]$/g, '').trim();
+        if (cleanedRaw && !NONE_WORDS.has(cleanedRaw.toLowerCase())) {
+            const patchRegex = /(?:Patch|Patches|Badge|Badges):\s*([^|\n\/-]+)/gi;
+            let pm;
+            while ((pm = patchRegex.exec(cleanedRaw)) !== null) {
+                pushPatch(pm[1]);
+            }
+
+            const nomeMatch = cleanedRaw.match(/Nome:\s*([^|\n\/,-]+)/i);
+            if (nomeMatch && !nome) {
+                const val = nomeMatch[1].trim();
+                if (val && !NONE_WORDS.has(val.toLowerCase())) nome = val;
+            }
+
+            const numMatch = cleanedRaw.match(/Num(?:ero)?:\s*([^|\n\/,\s-]+)/i);
+            if (numMatch && !numero) {
+                const val = numMatch[1].trim();
+                if (val && !NONE_WORDS.has(val.toLowerCase())) numero = val;
+            }
+
+            if (!nome && !numero) {
+                let rem = cleanedRaw.replace(/(?:Patch|Badge|Patches|Badges):\s*[^|\n\/-]+/gi, '').trim();
+                rem = rem.replace(/^[-|/,\s]+|[-|/,\s]+$/g, '');
+                if (rem && !NONE_WORDS.has(rem.toLowerCase())) {
+                    const parts = rem.split(/[-|\/]/).map((s) => s.trim()).filter(Boolean);
+                    if (parts.length >= 2) {
+                        const p0 = parts[0].replace(/Nome:\s*/i, '').trim();
+                        const p1 = parts[1].replace(/Num(?:ero)?:\s*/i, '').trim();
+                        if (p0 && !NONE_WORDS.has(p0.toLowerCase())) nome = p0;
+                        if (p1 && !NONE_WORDS.has(p1.toLowerCase())) numero = p1;
+                    } else {
+                        const hasDigits = /\d+/.test(rem);
+                        const hasLetters = /[A-Za-zÀ-ÿ]+/.test(rem);
+                        if (hasDigits && hasLetters) {
+                            const numPart = rem.match(/\b\d+\b/);
+                            if (numPart) {
+                                numero = numPart[0];
+                                nome = rem.replace(numPart[0], '').replace(/[-#\/]/g, '').trim();
+                            } else {
+                                nome = rem;
+                            }
+                        } else if (hasDigits) {
+                            numero = rem;
+                        } else if (hasLetters) {
+                            nome = rem;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (nome && NONE_WORDS.has(nome.toLowerCase())) nome = '';
+        if (numero && NONE_WORDS.has(numero.toLowerCase())) numero = '';
+
+        const lines = [];
+        if (nome) lines.push(`Nome: ${nome}`);
+        if (numero) lines.push(`Numero: ${numero}`);
+        if (patches.length > 0) lines.push(`Patch: ${patches.join(', ')}`);
+
+        const fallbackRaw = (!lines.length && cleanedRaw && !NONE_WORDS.has(cleanedRaw.toLowerCase())) ? cleanedRaw : '';
+
+        return {
+            nome,
+            numero,
+            patches,
+            lines,
+            fallbackRaw
+        };
+    }
+
+    function formattaDatiSpedizioneFornitore(ord) {
+        if (!ord || typeof ord !== 'object') return '';
+
+        // Legge i campi di spedizione associati all'ordine selezionato (senza confondere dati di clienti diversi o altri ordini)
+        const nome = [ord.cliente_nome, ord.cliente_cognome]
+            .map((v) => String(v || '').trim())
+            .filter(Boolean)
+            .join(' ');
+
+        const indirizzo = String(ord.indirizzo || '').trim();
+        const paese = String(ord.paese || ord.nazione || '').trim();
+        const citta = String(ord.citta || '').trim();
+        const cittaStato = String(ord.provincia || '').trim().toUpperCase();
+        const codicePostale = String(ord.cap || '').trim();
+        const telefono = String(ord.cliente_telefono || '').trim();
+
+        return [
+            `Nome: ${nome}`,
+            `Indirizzo: ${indirizzo}`,
+            `Paese: ${paese}`,
+            `Città: ${citta}`,
+            `Città/Stato: ${cittaStato}`,
+            `Codice Postale: ${codicePostale}`,
+            `Numero di Telefono: ${telefono}`
+        ].join('\n');
+    }
+    window.formattaDatiSpedizioneFornitore = formattaDatiSpedizioneFornitore;
+
+    function getMissingShippingFields(ord) {
+        if (!ord || typeof ord !== 'object') return [];
+        const missing = [];
+        const fullName = [ord.cliente_nome, ord.cliente_cognome].map((v) => String(v || '').trim()).filter(Boolean).join(' ');
+        if (!fullName) missing.push('Nome');
+        if (!String(ord.indirizzo || '').trim()) missing.push('Indirizzo');
+        if (!String(ord.paese || ord.nazione || '').trim()) missing.push('Paese');
+        if (!String(ord.citta || '').trim()) missing.push('Città');
+        if (!String(ord.provincia || '').trim()) missing.push('Città/Stato');
+        if (!String(ord.cap || '').trim()) missing.push('Codice Postale');
+        if (!String(ord.cliente_telefono || '').trim()) missing.push('Numero di Telefono');
+        return missing;
+    }
+
+    async function copyTextToClipboardReliable(text) {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            try {
+                await navigator.clipboard.writeText(text);
+                return true;
+            } catch (e) {}
+        }
+        try {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.setAttribute('readonly', '');
+            ta.style.position = 'fixed';
+            ta.style.left = '-9999px';
+            ta.style.top = '0';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.focus();
+            ta.select();
+            ta.setSelectionRange(0, text.length);
+            const ok = document.execCommand('copy');
+            document.body.removeChild(ta);
+            return Boolean(ok);
+        } catch (err) {
+            return false;
+        }
+    }
+
+    async function resolveSingleOrderById(id) {
+        const numId = Number(id);
+        let ord = (window.singleOrdersList || []).find((o) => Number(o.id) === numId) || null;
+        if (!ord && numId > 0) {
+            try {
+                const res = await fetch(`/api/admin/single-orders/${numId}`, { headers: getHeaders(false) });
+                const data = await res.json();
+                if (res.ok && data.success && data.order) {
+                    ord = data.order;
+                }
+            } catch (e) {}
+        }
+        return ord;
+    }
+
+    async function copiaDatiSpedizioneOrdineSingolo(id, btnEl = null) {
+        const ord = await resolveSingleOrderById(id);
+        if (!ord) {
+            toast('Ordine singolo non trovato.', 'error');
+            return;
+        }
+        const formatted = formattaDatiSpedizioneFornitore(ord);
+        const copied = await copyTextToClipboardReliable(formatted);
+        if (!copied) {
+            toast('Impossibile copiare automaticamente. Apri l’anteprima per copiare manualmente.', 'error');
+            return;
+        }
+        toast('Dati di spedizione copiati!', 'success');
+        if (btnEl && btnEl.dataset) {
+            if (!btnEl.dataset.originalHtml) {
+                btnEl.dataset.originalHtml = btnEl.innerHTML;
+            }
+            if (btnEl.classList.contains('so-action-icon-btn')) {
+                btnEl.innerHTML = `<svg class="w-4 h-4 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>`;
+            } else {
+                btnEl.innerHTML = '<span>✅</span> COPIATO!';
+            }
+            btnEl.classList.add('ring-1', 'ring-emerald-400', 'border-emerald-400/60');
+            clearTimeout(Number(btnEl.dataset.copyTimer || 0));
+            const tId = setTimeout(() => {
+                if (btnEl.dataset.originalHtml) {
+                    btnEl.innerHTML = btnEl.dataset.originalHtml;
+                }
+                btnEl.classList.remove('ring-1', 'ring-emerald-400', 'border-emerald-400/60');
+            }, 1800);
+            btnEl.dataset.copyTimer = String(tId);
+        }
+    }
+    window.copiaDatiSpedizioneOrdineSingolo = copiaDatiSpedizioneOrdineSingolo;
+
+    async function apriAnteprimaSpedizioneOrdineSingolo(id) {
+        const ord = await resolveSingleOrderById(id);
+        if (!ord) {
+            toast('Ordine singolo non trovato.', 'error');
+            return;
+        }
+        currentPreviewShippingOrder = ord;
+
+        const modal = document.getElementById('modal-anteprima-spedizione-singolo');
+        const numEl = document.getElementById('so-shipping-preview-order-num');
+        const preEl = document.getElementById('so-shipping-preview-text');
+        const missEl = document.getElementById('so-shipping-preview-missing');
+        const bannerEl = document.getElementById('so-shipping-copied-banner');
+
+        if (numEl) numEl.textContent = formatOrderNumberDisplay(ord);
+        if (preEl) preEl.textContent = formattaDatiSpedizioneFornitore(ord);
+        if (bannerEl) bannerEl.classList.add('hidden');
+
+        if (missEl) {
+            const missing = getMissingShippingFields(ord);
+            if (missing.length > 0) {
+                missEl.textContent = `Campi assenti lasciati vuoti: ${missing.join(', ')}.`;
+                missEl.classList.remove('hidden');
+            } else {
+                missEl.textContent = '';
+                missEl.classList.add('hidden');
+            }
+        }
+
+        if (modal) modal.classList.remove('hidden');
+    }
+    window.apriAnteprimaSpedizioneOrdineSingolo = apriAnteprimaSpedizioneOrdineSingolo;
+
+    async function apriAnteprimaSpedizioneOrdineCorrente() {
+        if (!currentEditingSingleOrderId) {
+            toast("Salva prima l'ordine singolo per visualizzare l'anteprima di spedizione.", 'info');
+            return;
+        }
+        await apriAnteprimaSpedizioneOrdineSingolo(currentEditingSingleOrderId);
+    }
+    window.apriAnteprimaSpedizioneOrdineCorrente = apriAnteprimaSpedizioneOrdineCorrente;
+
+    function chiudiAnteprimaSpedizioneOrdineSingolo() {
+        const modal = document.getElementById('modal-anteprima-spedizione-singolo');
+        if (modal) modal.classList.add('hidden');
+        currentPreviewShippingOrder = null;
+    }
+    window.chiudiAnteprimaSpedizioneOrdineSingolo = chiudiAnteprimaSpedizioneOrdineSingolo;
+
+    async function copiaDaAnteprimaSpedizioneOrdineSingolo() {
+        const preEl = document.getElementById('so-shipping-preview-text');
+        const text = preEl ? preEl.textContent : (currentPreviewShippingOrder ? formattaDatiSpedizioneFornitore(currentPreviewShippingOrder) : '');
+        if (!text) return;
+
+        const copied = await copyTextToClipboardReliable(text);
+        if (!copied) {
+            toast('Impossibile copiare negli appunti: seleziona il testo nell’anteprima.', 'error');
+            return;
+        }
+        toast('Dati di spedizione copiati!', 'success');
+        const bannerEl = document.getElementById('so-shipping-copied-banner');
+        if (bannerEl) {
+            bannerEl.classList.remove('hidden');
+            clearTimeout(shippingBannerTimer);
+            shippingBannerTimer = setTimeout(() => {
+                bannerEl.classList.add('hidden');
+            }, 2500);
+        }
+    }
+    window.copiaDaAnteprimaSpedizioneOrdineSingolo = copiaDaAnteprimaSpedizioneOrdineSingolo;
+
+    function buildCustomerExcelFilenameClient(ord) {
+        const rawFullName = [ord?.cliente_nome, ord?.cliente_cognome]
+            .map((v) => String(v || '').trim())
+            .filter(Boolean)
+            .join(' ')
+            .replace(/[\\/:*?"<>|]/g, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+        const customerLabel = rawFullName || 'Cliente';
+        return `Ordine ${customerLabel}.xlsx`;
+    }
+
+    async function scaricaExcelOrdineSingolo(id, btnEl = null) {
+        const numId = Number(id);
+        if (!Number.isInteger(numId) || numId <= 0) {
+            toast('ID ordine singolo non valido.', 'error');
+            return;
+        }
+
+        const ord = await resolveSingleOrderById(numId);
+        const orderNum = ord ? formatOrderNumberDisplay(ord) : `SING-${String(numId).padStart(5, '0')}`;
+        const filename = buildCustomerExcelFilenameClient(ord);
+        const url = `/api/admin/single-orders/${numId}/excel`;
+
+        const origHtml = btnEl ? btnEl.innerHTML : '';
+        if (btnEl) {
+            btnEl.disabled = true;
+            if (btnEl.classList.contains('so-action-icon-btn')) {
+                btnEl.innerHTML = `<svg class="w-4 h-4 animate-spin text-brand-gold" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"></path></svg>`;
+            } else {
+                btnEl.innerHTML = '<span>⏳</span> EXCEL...';
+            }
+        }
+        toast(`Generazione riepilogo Excel per ${orderNum}...`, 'info');
+
+        try {
+            let missingImages = [];
+            const res = await fetch(url, { headers: getHeaders(false) });
+            if (!res.ok) {
+                const errJson = await res.json().catch(() => ({}));
+                throw new Error(errJson.error || 'Errore generazione file Excel.');
+            }
+            const missingHeader = res.headers && typeof res.headers.get === 'function'
+                ? res.headers.get('X-Missing-Product-Images')
+                : null;
+            if (missingHeader) {
+                try {
+                    const parsed = JSON.parse(decodeURIComponent(missingHeader));
+                    if (Array.isArray(parsed)) missingImages = parsed;
+                } catch (e) {}
+            }
+
+            const blob = await res.blob();
+            const blobUrl = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = blobUrl;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+
+            if (missingImages.length > 0) {
+                toast(`Excel "${filename}" scaricato. Attenzione: foto non disponibile per: ${missingImages.join(', ')}.`, 'warning');
+            } else {
+                toast(`Excel "${filename}" scaricato con successo!`, 'success');
+            }
+        } catch (err) {
+            toast(`Errore export Excel: ${err.message}`, 'error');
+        } finally {
+            if (btnEl) {
+                btnEl.disabled = false;
+                btnEl.innerHTML = origHtml || '<span>📊</span> SCARICA EXCEL';
+            }
+        }
+    }
+    window.scaricaExcelOrdineSingolo = scaricaExcelOrdineSingolo;
+
+    function buildSupplierExcelFilenameClient(ord) {
+        const rawFullName = [ord?.cliente_nome, ord?.cliente_cognome]
+            .map((v) => String(v || '').trim())
+            .filter(Boolean)
+            .join(' ')
+            .replace(/[\\/:*?"<>|]/g, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+        const customerLabel = rawFullName || 'Cliente';
+        return `Ordine Fornitore ${customerLabel}.xlsx`;
+    }
+
+    async function scaricaExcelFornitoreOrdineSingolo(id, btnEl = null) {
+        const numId = Number(id);
+        if (!Number.isInteger(numId) || numId <= 0) {
+            toast('ID ordine singolo non valido.', 'error');
+            return;
+        }
+
+        const ord = await resolveSingleOrderById(numId);
+        const orderNum = ord ? formatOrderNumberDisplay(ord) : `SING-${String(numId).padStart(5, '0')}`;
+        const filename = buildSupplierExcelFilenameClient(ord);
+        const url = `/api/admin/single-orders/${numId}/excel-fornitore`;
+
+        const origHtml = btnEl ? btnEl.innerHTML : '';
+        if (btnEl) {
+            btnEl.disabled = true;
+            if (btnEl.classList.contains('so-action-icon-btn')) {
+                btnEl.innerHTML = `<svg class="w-3.5 h-3.5 animate-spin text-brand-gold" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"></path></svg>`;
+            } else {
+                btnEl.innerHTML = '<span>⏳</span> EXCEL FORNITORE...';
+            }
+        }
+        toast(`Generazione Excel Fornitore per ${orderNum}...`, 'info');
+
+        try {
+            const res = await fetch(url, { headers: getHeaders(false) });
+            if (!res.ok) {
+                const errJson = await res.json().catch(() => ({}));
+                throw new Error(errJson.error || 'Errore generazione file Excel fornitore.');
+            }
+
+            const blob = await res.blob();
+            const blobUrl = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = blobUrl;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+
+            toast(`Excel Fornitore "${filename}" scaricato con successo!`, 'success');
+        } catch (err) {
+            toast(`Errore export Excel Fornitore: ${err.message}`, 'error');
+        } finally {
+            if (btnEl) {
+                btnEl.disabled = false;
+                btnEl.innerHTML = origHtml || '<span>📊</span> EXCEL FORNITORE';
+            }
+        }
+    }
+    window.scaricaExcelFornitoreOrdineSingolo = scaricaExcelFornitoreOrdineSingolo;
+
+    // =========================================================================
     // 1. CARICAMENTO & RENDERING ORDINI SINGOLI + STATISTICHE ESCLUSIVE
     // =========================================================================
     async function caricaSezioneOrdiniSingoli() {
@@ -229,7 +706,7 @@
     async function caricaOrdiniSingoli() {
         const tbody = document.getElementById('single-orders-table-body');
         if (tbody) {
-            tbody.innerHTML = `<tr><td colspan="6" class="px-5 py-10 text-center text-slate-400 text-xs">Caricamento ordini singoli in corso...</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="4" class="px-6 py-12 text-center text-white/40 text-xs">Caricamento ordini singoli in corso...</td></tr>`;
         }
         try {
             const res = await fetch('/api/admin/single-orders', { headers: getHeaders(false) });
@@ -241,7 +718,7 @@
                     `<strong>Impossibile caricare gli ordini singoli:</strong> ${esc(data.error || 'Errore sconosciuto')}`
                 );
                 if (tbody) {
-                    tbody.innerHTML = `<tr><td colspan="6" class="px-5 py-10 text-center text-rose-600 text-xs font-bold">${esc(data.error || 'Errore caricamento')}</td></tr>`;
+                    tbody.innerHTML = `<tr><td colspan="4" class="px-6 py-12 text-center text-rose-400 text-xs font-bold">${esc(data.error || 'Errore caricamento')}</td></tr>`;
                 }
                 return;
             }
@@ -257,28 +734,6 @@
         }
     }
     window.caricaOrdiniSingoli = caricaOrdiniSingoli;
-
-    function getOriginBadgeHtml(ord) {
-        const orig = String(ord.origine || 'MANUALE').toUpperCase();
-        if (orig === 'LOTTO_CONVERTITO' || ord.source_order_id) {
-            const srcLabel = ord.source_order_id ? ` da #${Number(ord.source_order_id)}` : '';
-            return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-extrabold">🔁 Convertito${esc(srcLabel)}</span>`;
-        }
-        if (orig === 'SITO') {
-            return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-extrabold">🌐 Sito</span>`;
-        }
-        return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-extrabold">✍️ Manuale</span>`;
-    }
-
-    function getOrderStatusStyle(stato) {
-        const s = String(stato || '').toLowerCase();
-        if (s === 'consegnato') return 'bg-emerald-50 text-emerald-800 border-emerald-200';
-        if (s === 'spedito') return 'bg-sky-50 text-sky-800 border-sky-200';
-        if (s === 'ordinato al fornitore') return 'bg-indigo-50 text-indigo-800 border-indigo-200';
-        if (s === 'in attesa di conferma') return 'bg-amber-50 text-amber-800 border-amber-200';
-        if (s === 'annullato') return 'bg-rose-50 text-rose-800 border-rose-200';
-        return 'bg-slate-100 text-slate-700 border-slate-200';
-    }
 
     function renderOrdiniSingoli() {
         const tbody = document.getElementById('single-orders-table-body');
@@ -316,7 +771,7 @@
         }
 
         if (list.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="6" class="px-5 py-12 text-center text-slate-400 text-xs font-medium">Nessun ordine singolo trovato con i filtri correnti.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="4" class="px-6 py-12 text-center text-white/40 text-xs font-medium">Nessun ordine singolo trovato con i filtri correnti.</td></tr>`;
             return;
         }
 
@@ -324,87 +779,49 @@
             .map((ord) => {
                 const numLabel = formatOrderNumberDisplay(ord);
                 const fullName = `${ord.cliente_nome || ''} ${ord.cliente_cognome || ''}`.trim() || 'Cliente';
-                const addrParts = [ord.indirizzo, ord.cap, ord.citta, ord.provincia ? `(${ord.provincia})` : ''].filter(Boolean);
-                const addrLine = addrParts.join(' ');
-                const waUrl = buildWhatsAppUrl(
-                    ord.cliente_telefono,
-                    `Ciao ${ord.cliente_nome || ''}! Aggiornamento sul tuo ordine Maglia d'Oro ${numLabel}${ord.tracking_code ? ` - Tracking: ${ord.tracking_code}` : ''}.`
-                );
-                const itemsArr = Array.isArray(ord.carrello) ? ord.carrello : [];
-                const qtyTot = itemsArr.reduce((acc, it) => acc + Math.max(1, parseInt(it?.quantita, 10) || 1), 0);
-                const pagClass =
-                    ord.stato_pagamento === 'Pagato'
-                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                        : ord.stato_pagamento === 'Rimborso'
-                        ? 'bg-amber-50 text-amber-700 border-amber-200'
-                        : 'bg-rose-50 text-rose-700 border-rose-200';
-                const stClass = getOrderStatusStyle(ord.stato_ordine);
 
                 return `
-                <tr class="hover:bg-slate-50/70 transition-colors ${String(ord.stato_ordine || '').toLowerCase() === 'annullato' ? 'bg-rose-50/20' : ''}">
-                    <td class="px-5 py-4 align-top">
-                        <div class="flex flex-col gap-1.5">
-                            <span class="text-xs font-black text-slate-900 font-mono">${esc(numLabel)}</span>
-                            ${getOriginBadgeHtml(ord)}
-                            <span class="text-[10px] text-slate-400 font-mono">${esc(fmtDateIt(ord.data_ordine || ord.created_at))}</span>
-                        </div>
+                <tr class="hover:bg-white/[0.03] transition-colors">
+                    <td class="px-6 py-4 align-middle whitespace-nowrap">
+                        <span class="text-xs font-bold text-brand-gold font-mono tracking-wide">${esc(numLabel)}</span>
                     </td>
-                    <td class="px-5 py-4 align-top">
-                        <div class="flex flex-col gap-0.5 max-w-[240px]">
-                            <div class="flex items-center gap-1.5 flex-wrap">
-                                <span class="text-xs font-bold text-slate-900">${esc(fullName)}</span>
-                                ${ord.client_id ? `<button type="button" onclick="apriDettaglioCliente(${Number(ord.client_id)})" class="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[9px] font-bold cursor-pointer" title="Apri scheda cliente">👤 Scheda</button>` : ''}
-                            </div>
-                            ${ord.cliente_telefono ? `<span class="text-[11px] text-slate-500 font-mono">📞 ${esc(ord.cliente_telefono)}</span>` : ''}
-                            ${ord.instagram ? `<span class="text-[11px] text-purple-700 font-semibold">📸 ${esc(ord.instagram)}</span>` : ''}
-                            ${addrLine ? `<span class="text-[10px] text-slate-500 leading-snug mt-0.5">📍 ${esc(addrLine)}</span>` : `<span class="text-[10px] text-amber-600 font-semibold mt-0.5">Indirizzo mancante</span>`}
-                        </div>
+                    <td class="px-6 py-4 align-middle">
+                        <span class="text-sm font-semibold text-white tracking-tight">${esc(fullName)}</span>
                     </td>
-                    <td class="px-5 py-4 align-top">
-                        <div class="flex flex-col gap-1 max-w-[260px]">
-                            <span class="text-xs font-bold text-slate-800 line-clamp-2">${esc(ord.squadra || 'Articolo manuale')}</span>
-                            ${ord.taglia ? `<span class="text-[10px] text-slate-500">Taglie: <strong class="text-slate-700">${esc(ord.taglia)}</strong></span>` : ''}
-                            <div class="flex items-center gap-1.5 flex-wrap mt-0.5">
-                                <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[9px] font-black font-mono">F${Number(ord.fornitore_id) === 2 ? 2 : 1}</span>
-                                ${qtyTot > 0 ? `<span class="text-[10px] text-slate-500 font-mono">${qtyTot} pz</span>` : ''}
-                            </div>
-                        </div>
+                    <td class="px-6 py-4 align-middle whitespace-nowrap">
+                        <span class="text-sm font-extrabold text-white font-mono tabular-nums">${fmtEur(ord.totale_eur)}</span>
                     </td>
-                    <td class="px-5 py-4 align-top">
-                        <div class="flex flex-col gap-1">
-                            <span class="text-xs font-black text-slate-900 font-mono tabular-nums">${fmtEur(ord.totale_eur)}</span>
-                            <span class="text-[10px] text-slate-500 font-mono tabular-nums">Costo: ${fmtEur(ord.costo_totale_eur)} (${fmtUsd(ord.costo_totale_usd)})</span>
-                            <span class="text-[10px] font-bold font-mono tabular-nums ${Number(ord.profitto_eur) >= 0 ? 'text-emerald-700' : 'text-rose-600'}">Profitto: ${fmtEur(ord.profitto_eur)}</span>
-                            <select onchange="aggiornaStatoRapidoOrdineSingolo(${Number(ord.id)}, 'stato_pagamento', this.value)" class="mt-0.5 px-2 py-0.5 text-[10px] font-extrabold rounded-md border cursor-pointer ${pagClass}">
-                                <option value="Da pagare" ${ord.stato_pagamento === 'Da pagare' ? 'selected' : ''}>Da pagare</option>
-                                <option value="Pagato" ${ord.stato_pagamento === 'Pagato' ? 'selected' : ''}>Pagato</option>
-                                <option value="Rimborso" ${ord.stato_pagamento === 'Rimborso' ? 'selected' : ''}>Rimborso</option>
-                            </select>
-                        </div>
-                    </td>
-                    <td class="px-5 py-4 align-top">
-                        <div class="flex flex-col gap-1.5 max-w-[190px]">
-                            <select onchange="aggiornaStatoRapidoOrdineSingolo(${Number(ord.id)}, 'stato_ordine', this.value)" class="px-2 py-1 text-[10px] font-extrabold rounded-lg border cursor-pointer ${stClass}">
-                                <option value="In attesa di conferma" ${ord.stato_ordine === 'In attesa di conferma' ? 'selected' : ''}>In attesa di conferma</option>
-                                <option value="In preparazione" ${ord.stato_ordine === 'In preparazione' ? 'selected' : ''}>In preparazione</option>
-                                <option value="Ordinato al fornitore" ${ord.stato_ordine === 'Ordinato al fornitore' ? 'selected' : ''}>Ordinato al fornitore</option>
-                                <option value="Spedito" ${ord.stato_ordine === 'Spedito' ? 'selected' : ''}>Spedito</option>
-                                <option value="Consegnato" ${ord.stato_ordine === 'Consegnato' ? 'selected' : ''}>Consegnato</option>
-                                <option value="Annullato" ${ord.stato_ordine === 'Annullato' ? 'selected' : ''}>Annullato</option>
-                            </select>
-                            ${ord.tracking_code
-                                ? `<span class="text-[10px] font-mono text-slate-700 bg-slate-100 px-2 py-0.5 rounded border border-slate-200 truncate" title="${esc(ord.tracking_code)}">🚚 ${ord.tracking_carrier ? esc(ord.tracking_carrier) + ': ' : ''}${esc(ord.tracking_code)}</span>`
-                                : `<span class="text-[10px] text-slate-400">Nessun tracking singolo</span>`}
-                        </div>
-                    </td>
-                    <td class="px-5 py-4 align-top text-right">
-                        <div class="inline-flex items-center gap-1.5 justify-end flex-wrap">
-                            ${waUrl ? `<a href="${esc(waUrl)}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg text-[10px] font-bold" title="Scrivi su WhatsApp">💬</a>` : ''}
-                            <button type="button" onclick="apriModalOrdineSingolo(${Number(ord.id)})" class="px-2.5 py-1.5 bg-brand-gold hover:bg-amber-400 text-slate-950 font-bold text-[10px] rounded-lg transition-all shadow-xs cursor-pointer">
-                                ✏️ Gestisci
+                    <td class="px-6 py-4 align-middle text-right">
+                        <div class="inline-flex flex-wrap items-center justify-end gap-1.5 ml-auto">
+                            <button type="button" onclick="scaricaExcelOrdineSingolo(${Number(ord.id)}, this)" class="so-action-icon-btn h-7 px-2.5 inline-flex items-center justify-center gap-1.5 rounded-md bg-[#161616] hover:bg-[#222222] text-white/85 hover:text-brand-gold border border-white/10 hover:border-brand-gold/40 text-[11px] font-medium leading-none whitespace-nowrap transition-colors cursor-pointer" title="Excel cliente" aria-label="Excel cliente">
+                                <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 10v6m0 0l-3-3m3 3l3-3M6 20h12a2 2 0 002-2V8l-6-6H6a2 2 0 00-2 2v14a2 2 0 002 2z" />
+                                </svg>
+                                <span>Excel cliente</span>
                             </button>
-                            <button type="button" onclick="eliminaOrdineSingolo(${Number(ord.id)}, '${esc(numLabel)}')" class="px-2 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-[10px] rounded-lg cursor-pointer" title="Elimina ordine singolo">
-                                🗑️
+                            <button type="button" onclick="scaricaExcelFornitoreOrdineSingolo(${Number(ord.id)}, this)" class="so-action-icon-btn h-7 px-2.5 inline-flex items-center justify-center gap-1.5 rounded-md bg-[#161616] hover:bg-[#222222] text-white/85 hover:text-brand-gold border border-white/10 hover:border-brand-gold/40 text-[11px] font-medium leading-none whitespace-nowrap transition-colors cursor-pointer" title="Excel fornitore" aria-label="Excel fornitore">
+                                <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 10v6m0 0l-3-3m3 3l3-3M6 20h12a2 2 0 002-2V8l-6-6H6a2 2 0 00-2 2v14a2 2 0 002 2z" />
+                                </svg>
+                                <span>Excel fornitore</span>
+                            </button>
+                            <button type="button" onclick="copiaDatiSpedizioneOrdineSingolo(${Number(ord.id)}, this)" class="so-action-icon-btn h-7 px-2.5 inline-flex items-center justify-center gap-1.5 rounded-md bg-[#161616] hover:bg-[#222222] text-white/85 hover:text-brand-gold border border-white/10 hover:border-brand-gold/40 text-[11px] font-medium leading-none whitespace-nowrap transition-colors cursor-pointer" title="Copia dati spedizione" aria-label="Copia spedizione">
+                                <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3" />
+                                </svg>
+                                <span>Copia spedizione</span>
+                            </button>
+                            <button type="button" onclick="apriModalOrdineSingolo(${Number(ord.id)})" class="so-action-icon-btn h-7 px-2.5 inline-flex items-center justify-center gap-1.5 rounded-md bg-[#161616] hover:bg-[#222222] text-brand-gold/90 hover:text-brand-gold border border-brand-gold/25 hover:border-brand-gold/50 text-[11px] font-medium leading-none whitespace-nowrap transition-colors cursor-pointer" title="Modifica" aria-label="Modifica">
+                                <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                                </svg>
+                                <span>Modifica</span>
+                            </button>
+                            <button type="button" onclick="eliminaOrdineSingolo(${Number(ord.id)}, '${esc(numLabel)}')" class="so-action-icon-btn h-7 px-2.5 inline-flex items-center justify-center gap-1.5 rounded-md bg-[#161616] hover:bg-rose-950/30 text-rose-400/75 hover:text-rose-300 border border-rose-500/20 hover:border-rose-500/35 text-[11px] font-medium leading-none whitespace-nowrap transition-colors cursor-pointer" title="Elimina" aria-label="Elimina">
+                                <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                </svg>
+                                <span>Elimina</span>
                             </button>
                         </div>
                     </td>
@@ -559,6 +976,7 @@
                 setVal('so-cliente-telefono', cli.telefono || '');
                 setVal('so-instagram', cli.instagram || '');
                 setVal('so-indirizzo', cli.indirizzo || '');
+                setVal('so-paese', cli.paese || cli.nazione || '');
                 setVal('so-cap', cli.cap || '');
                 setVal('so-citta', cli.citta || '');
                 setVal('so-provincia', cli.provincia || '');
@@ -619,6 +1037,7 @@
             setVal('so-cliente-telefono', orderData.cliente_telefono || '');
             setVal('so-instagram', orderData.instagram || '');
             setVal('so-indirizzo', orderData.indirizzo || '');
+            setVal('so-paese', orderData.paese || orderData.nazione || '');
             setVal('so-cap', orderData.cap || '');
             setVal('so-citta', orderData.citta || '');
             setVal('so-provincia', orderData.provincia || '');
@@ -656,6 +1075,7 @@
             setVal('so-cliente-telefono', '');
             setVal('so-instagram', '');
             setVal('so-indirizzo', '');
+            setVal('so-paese', '');
             setVal('so-cap', '');
             setVal('so-citta', '');
             setVal('so-provincia', '');
@@ -687,6 +1107,11 @@
         onToggleManualPricingOrdineSingolo();
         renderArticoliOrdineSingoloModal();
 
+        const previewBtn = document.getElementById('btn-so-modal-shipping-preview');
+        if (previewBtn) {
+            previewBtn.classList.toggle('hidden', !Boolean(currentEditingSingleOrderId));
+        }
+
         if (modal) modal.classList.remove('hidden');
     }
     window.apriModalOrdineSingolo = apriModalOrdineSingolo;
@@ -694,6 +1119,8 @@
     function chiudiModalOrdineSingolo() {
         const modal = document.getElementById('modal-ordine-singolo');
         if (modal) modal.classList.add('hidden');
+        const previewBtn = document.getElementById('btn-so-modal-shipping-preview');
+        if (previewBtn) previewBtn.classList.add('hidden');
         currentEditingSingleOrderId = null;
         currentSingleOrderItems = [];
     }
@@ -900,6 +1327,7 @@
             cliente_telefono: (document.getElementById('so-cliente-telefono')?.value || '').trim(),
             instagram: (document.getElementById('so-instagram')?.value || '').trim(),
             indirizzo: (document.getElementById('so-indirizzo')?.value || '').trim(),
+            paese: (document.getElementById('so-paese')?.value || '').trim(),
             cap: (document.getElementById('so-cap')?.value || '').trim(),
             citta: (document.getElementById('so-citta')?.value || '').trim(),
             provincia: (document.getElementById('so-provincia')?.value || '').trim().toUpperCase(),
@@ -1024,7 +1452,7 @@
         tbody.innerHTML = filtered
             .map((c) => {
                 const fullName = `${c.nome || ''} ${c.cognome || ''}`.trim() || 'Cliente';
-                const addr = [c.indirizzo, c.cap, c.citta, c.provincia ? `(${c.provincia})` : ''].filter(Boolean).join(' ');
+                const addr = [c.indirizzo, c.cap, c.citta, c.provincia ? `(${c.provincia})` : '', c.paese || c.nazione || ''].filter(Boolean).join(' ');
                 const waUrl = buildWhatsAppUrl(c.telefono);
                 return `
                 <tr class="hover:bg-slate-50/70 transition-colors">
@@ -1090,6 +1518,7 @@
         setVal('cli-telefono', cli?.telefono || '');
         setVal('cli-instagram', cli?.instagram || '');
         setVal('cli-indirizzo', cli?.indirizzo || '');
+        setVal('cli-paese', cli?.paese || cli?.nazione || '');
         setVal('cli-cap', cli?.cap || '');
         setVal('cli-citta', cli?.citta || '');
         setVal('cli-provincia', cli?.provincia || '');
@@ -1119,6 +1548,7 @@
             telefono: (document.getElementById('cli-telefono')?.value || '').trim(),
             instagram: (document.getElementById('cli-instagram')?.value || '').trim(),
             indirizzo: (document.getElementById('cli-indirizzo')?.value || '').trim(),
+            paese: (document.getElementById('cli-paese')?.value || '').trim(),
             cap: (document.getElementById('cli-cap')?.value || '').trim(),
             citta: (document.getElementById('cli-citta')?.value || '').trim(),
             provincia: (document.getElementById('cli-provincia')?.value || '').trim().toUpperCase(),
@@ -1201,7 +1631,7 @@
             if (nameEl) nameEl.textContent = `👤 ${fullName}`;
             if (subEl) subEl.textContent = `${c.orders_count || 0} ordini singoli • Totale speso: ${fmtEur(c.total_spent_eur || 0)}`;
 
-            const addr = [c.indirizzo, c.cap, c.citta, c.provincia ? `(${c.provincia})` : ''].filter(Boolean).join(' ');
+            const addr = [c.indirizzo, c.cap, c.citta, c.provincia ? `(${c.provincia})` : '', c.paese || c.nazione || ''].filter(Boolean).join(' ');
             bodyEl.innerHTML = `
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div class="bg-[#0B0B0B] border border-white/10 rounded-2xl p-4 space-y-2">
@@ -1209,6 +1639,7 @@
                         <div><span class="text-white/50">Telefono:</span> <span class="font-mono font-bold">${esc(c.telefono || 'N/D')}</span></div>
                         <div><span class="text-white/50">Instagram:</span> <span class="font-semibold text-purple-300">${esc(c.instagram || 'N/D')}</span></div>
                         <div><span class="text-white/50">Indirizzo:</span> <span>${esc(addr || 'Non specificato')}</span></div>
+                        <div><span class="text-white/50">Paese:</span> <span>${esc(c.paese || c.nazione || 'Non specificato')}</span></div>
                         ${c.note ? `<div class="pt-2 border-t border-white/10 text-white/80">${esc(c.note)}</div>` : ''}
                     </div>
                     <div class="bg-[#0B0B0B] border border-white/10 rounded-2xl p-4 flex flex-col justify-between gap-3">
@@ -1445,9 +1876,15 @@
                                 <input type="text" id="conv-instagram" value="${esc(p.instagram || '')}" placeholder="@username" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white">
                             </div>
                         </div>
-                        <div>
-                            <label class="text-[10px] text-white/50 font-bold block mb-1">Indirizzo di spedizione individuale</label>
-                            <input type="text" id="conv-indirizzo" value="${esc(p.indirizzo || '')}" placeholder="Via / Piazza..." class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white">
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <div class="sm:col-span-2">
+                                <label class="text-[10px] text-white/50 font-bold block mb-1">Indirizzo di spedizione individuale</label>
+                                <input type="text" id="conv-indirizzo" value="${esc(p.indirizzo || '')}" placeholder="Via / Piazza..." class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white">
+                            </div>
+                            <div>
+                                <label class="text-[10px] text-white/50 font-bold block mb-1">Paese</label>
+                                <input type="text" id="conv-paese" value="${esc(p.paese || p.nazione || '')}" placeholder="Es. Italia" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white">
+                            </div>
                         </div>
                         <div class="grid grid-cols-3 gap-2">
                             <input type="text" id="conv-cap" value="${esc(p.cap || '')}" placeholder="CAP" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white font-mono">
@@ -1501,6 +1938,7 @@
         fillIfEmpty('conv-cliente-telefono', c.telefono || '');
         overwrite('conv-instagram', c.instagram || '');
         overwrite('conv-indirizzo', c.indirizzo || '');
+        overwrite('conv-paese', c.paese || c.nazione || '');
         overwrite('conv-cap', c.cap || '');
         overwrite('conv-citta', c.citta || '');
         overwrite('conv-provincia', c.provincia || '');
@@ -1540,6 +1978,7 @@
                     cliente_telefono: (document.getElementById('conv-cliente-telefono')?.value || '').trim(),
                     instagram: (document.getElementById('conv-instagram')?.value || '').trim(),
                     indirizzo: (document.getElementById('conv-indirizzo')?.value || '').trim(),
+                    paese: (document.getElementById('conv-paese')?.value || '').trim(),
                     cap: (document.getElementById('conv-cap')?.value || '').trim(),
                     citta: (document.getElementById('conv-citta')?.value || '').trim(),
                     provincia: (document.getElementById('conv-provincia')?.value || '').trim().toUpperCase(),

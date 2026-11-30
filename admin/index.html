@@ -1034,14 +1034,14 @@
                 </div>
 
                 <!-- Filtri e Ricerca Ordini Singoli -->
-                <div class="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-sm">
+                <div class="bg-[#111111] border border-white/10 rounded-2xl p-4 shadow-lg">
                     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-3">
                         <div class="lg:col-span-2 relative">
-                            <span class="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400">🔍</span>
-                            <input type="text" id="single-orders-search" oninput="renderOrdiniSingoli()" placeholder="Cerca SING-xxxxx, cliente, telefono, @instagram, tracking, #ID..." class="w-full pl-9 pr-4 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-brand-gold font-medium">
+                            <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-white/40 text-xs">🔍</span>
+                            <input type="text" id="single-orders-search" oninput="renderOrdiniSingoli()" placeholder="Cerca SING-xxxxx, cliente..." class="w-full pl-9 pr-4 py-2.5 text-xs bg-[#0B0B0B] text-white placeholder-white/35 border border-white/10 rounded-xl focus:outline-none focus:border-brand-gold/60 font-medium transition-colors">
                         </div>
                         <div>
-                            <select id="single-orders-filter-origine" onchange="renderOrdiniSingoli()" class="w-full px-3 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-brand-gold font-semibold text-slate-700">
+                            <select id="single-orders-filter-origine" onchange="renderOrdiniSingoli()" class="w-full px-3 py-2.5 text-xs bg-[#0B0B0B] text-white/80 border border-white/10 rounded-xl focus:outline-none focus:border-brand-gold/60 font-medium transition-colors cursor-pointer">
                                 <option value="ALL">Tutte le Origini</option>
                                 <option value="LOTTO_CONVERTITO">Convertiti da Lotto</option>
                                 <option value="MANUALE">Manuali</option>
@@ -1049,7 +1049,7 @@
                             </select>
                         </div>
                         <div>
-                            <select id="single-orders-filter-stato" onchange="renderOrdiniSingoli()" class="w-full px-3 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-brand-gold font-semibold text-slate-700">
+                            <select id="single-orders-filter-stato" onchange="renderOrdiniSingoli()" class="w-full px-3 py-2.5 text-xs bg-[#0B0B0B] text-white/80 border border-white/10 rounded-xl focus:outline-none focus:border-brand-gold/60 font-medium transition-colors cursor-pointer">
                                 <option value="all">Tutti gli Stati Ordine</option>
                                 <option value="In attesa di conferma">In attesa di conferma</option>
                                 <option value="In preparazione">In preparazione</option>
@@ -1060,7 +1060,7 @@
                             </select>
                         </div>
                         <div>
-                            <select id="single-orders-filter-pagamento" onchange="renderOrdiniSingoli()" class="w-full px-3 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-brand-gold font-semibold text-slate-700">
+                            <select id="single-orders-filter-pagamento" onchange="renderOrdiniSingoli()" class="w-full px-3 py-2.5 text-xs bg-[#0B0B0B] text-white/80 border border-white/10 rounded-xl focus:outline-none focus:border-brand-gold/60 font-medium transition-colors cursor-pointer">
                                 <option value="all">Tutti i Pagamenti</option>
                                 <option value="Da pagare">Da pagare</option>
                                 <option value="Pagato">Pagato</option>
@@ -1068,7 +1068,7 @@
                             </select>
                         </div>
                         <div>
-                            <select id="single-orders-filter-fornitore" onchange="renderOrdiniSingoli()" class="w-full px-3 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-brand-gold font-semibold text-slate-700">
+                            <select id="single-orders-filter-fornitore" onchange="renderOrdiniSingoli()" class="w-full px-3 py-2.5 text-xs bg-[#0B0B0B] text-white/80 border border-white/10 rounded-xl focus:outline-none focus:border-brand-gold/60 font-medium transition-colors cursor-pointer">
                                 <option value="all">Tutti i Fornitori</option>
                                 <option value="1">Fornitore F1</option>
                                 <option value="2">Fornitore F2</option>
@@ -1077,23 +1077,21 @@
                     </div>
                 </div>
 
-                <!-- Tabella Ordini Singoli -->
-                <div class="bg-white border border-slate-200/80 rounded-3xl shadow-sm overflow-hidden">
+                <!-- Tabella Ordini Singoli (Minimal Dark Luxury - 4 Colonne) -->
+                <div class="bg-[#111111] border border-white/10 rounded-2xl shadow-xl overflow-hidden">
                     <div class="overflow-x-auto">
                         <table class="w-full text-left border-collapse">
                             <thead>
-                                <tr class="bg-slate-50/80 border-b border-slate-200 text-slate-500 text-[10px] font-bold uppercase tracking-wider">
-                                    <th class="px-5 py-4">Numero &amp; Origine</th>
-                                    <th class="px-5 py-4">Cliente &amp; Destinazione</th>
-                                    <th class="px-5 py-4">Articoli &amp; Fornitore</th>
-                                    <th class="px-5 py-4">Economico</th>
-                                    <th class="px-5 py-4">Stato &amp; Tracking</th>
-                                    <th class="px-5 py-4 text-right">Azioni</th>
+                                <tr class="bg-[#0B0B0B] border-b border-white/10 text-white/50 text-[10px] font-bold uppercase tracking-widest">
+                                    <th class="px-6 py-4">Numero Ordine</th>
+                                    <th class="px-6 py-4">Cliente</th>
+                                    <th class="px-6 py-4">Economico</th>
+                                    <th class="px-6 py-4 text-right">Azioni</th>
                                 </tr>
                             </thead>
-                            <tbody id="single-orders-table-body" class="divide-y divide-slate-100 text-sm">
+                            <tbody id="single-orders-table-body" class="divide-y divide-white/[0.06] text-sm">
                                 <tr>
-                                    <td colspan="6" class="px-5 py-12 text-center text-slate-400 text-xs">
+                                    <td colspan="4" class="px-6 py-12 text-center text-white/40 text-xs">
                                         Caricamento ordini singoli in corso...
                                     </td>
                                 </tr>
@@ -4170,26 +4168,79 @@
                                     <input type="number" id="form-prezzo-fornitore" step="0.01" min="0" placeholder="0.00" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-brand-gold focus:bg-white transition-all">
                                 </div>
 
-                                <!-- URL Immagine -->
-                                <div class="col-span-2">
-                                    <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">URL Immagine</label>
-                                    <input type="text" id="form-immagine" placeholder="https://..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-brand-gold focus:bg-white transition-all">
+                                <!-- SEZIONE IMMAGINI: CARICAMENTO MANUALE PRIORITARIO -->
+                                <div class="col-span-2 space-y-3 border-t border-slate-100 pt-4">
+                                    <div class="flex items-center justify-between gap-2">
+                                        <div>
+                                            <label class="block text-xs font-extrabold text-slate-800 uppercase tracking-wider">📸 Immagini Prodotto (Caricamento Manuale Principale)</label>
+                                            <p class="text-[11px] text-slate-500 mt-0.5">Carica una o più foto dal computer, scegli la principale e riordinale. Sempre attivo e indipendente dal fornitore.</p>
+                                        </div>
+                                        <span id="product-images-count-badge" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-bold text-[11px] shrink-0">0 foto</span>
+                                    </div>
+
+                                    <!-- Dropzone & Bottone Carica Immagini (sempre visibile) -->
+                                    <div id="product-images-dropzone" class="border-2 border-dashed border-brand-gold/50 bg-amber-50/40 hover:bg-amber-50/70 rounded-2xl p-4 text-center transition-all cursor-pointer">
+                                        <input type="file" id="product-images-file-input" multiple accept="image/jpeg,image/png,image/webp,image/gif,image/avif" class="hidden">
+                                        <div class="flex flex-col items-center justify-center gap-2">
+                                            <div class="text-2xl leading-none">📤</div>
+                                            <div class="text-xs font-bold text-slate-800">Trascina qui una o più foto dal computer</div>
+                                            <div class="text-[11px] text-slate-500">JPG, PNG, WEBP, GIF, AVIF · Selezione multipla consentita · Alta risoluzione fino a 1600px</div>
+                                            <button type="button" id="btn-carica-immagini-manuali" onclick="document.getElementById('product-images-file-input').click(); event.stopPropagation();" class="mt-1 px-4 py-2 bg-brand-gold hover:bg-brand-goldHover text-white font-extrabold text-xs rounded-xl shadow-sm transition-all inline-flex items-center gap-1.5">
+                                                <span>📁</span> Carica immagini
+                                            </button>
+                                        </div>
+                                        <div id="product-images-upload-progress" class="hidden mt-3 text-[11px] font-bold text-amber-800 bg-amber-100/80 border border-amber-200 rounded-xl px-3 py-1.5">
+                                            ⏳ Caricamento e ottimizzazione su Supabase Storage in corso...
+                                        </div>
+                                    </div>
+
+                                    <!-- Galleria Immagini Caricate (Riordino, Principale, Elimina) -->
+                                    <div id="product-images-gallery" class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                                        <!-- Populated dynamically by renderGalleriaModalProdotto() -->
+                                    </div>
+
+                                    <!-- Metodo Alternativo Facoltativo: URL Esterno Fornitore -->
+                                    <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
+                                        <div class="flex items-center justify-between">
+                                            <span class="text-[11px] font-bold text-slate-600 uppercase tracking-wider">🔗 URL Esterno Fornitore (Metodo Alternativo Facoltativo)</span>
+                                            <span class="text-[10px] text-slate-400 font-semibold">Opzionale · Non blocca il salvataggio manuale</span>
+                                        </div>
+                                        <div class="flex gap-2">
+                                            <input type="text" id="form-immagine-url-input" placeholder="https://... (facoltativo)" class="flex-1 bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-brand-gold transition-all">
+                                            <button type="button" id="btn-importa-url-prodotto" onclick="importaUrlEsternoNelModal()" class="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl transition-all shrink-0">
+                                                ➕ Aggiungi URL
+                                            </button>
+                                        </div>
+                                        <div id="product-url-import-status" class="hidden text-[11px] rounded-lg px-2.5 py-1.5 font-semibold"></div>
+                                    </div>
+
+                                    <!-- Cronologia & Ripristino Immagini Precedenti (solo in modifica) -->
+                                    <div id="product-history-restore-box" class="hidden bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
+                                        <div class="flex items-center justify-between gap-2">
+                                            <span class="text-[11px] font-bold text-slate-700 uppercase tracking-wider">↩️ Cronologia Immagini Precedenti</span>
+                                            <span id="product-history-count-label" class="text-[10px] font-bold text-slate-500"></span>
+                                        </div>
+                                        <div id="product-history-restore-list" class="space-y-1.5 max-h-36 overflow-y-auto"></div>
+                                    </div>
+
+                                    <!-- Campo nascosto sincronizzato con l'immagine principale per compatibilità -->
+                                    <input type="hidden" id="form-immagine">
                                 </div>
                             </div>
 
                             <!-- EDITOR IMMAGINE -->
                             <div class="border-t border-slate-100 pt-4 space-y-3">
                                 <h4 class="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                                    <span>🖼️</span> Editor Immagine (Anteprima & Crop)
+                                    <span>🖼️</span> Editor Immagine Principale (Anteprima & Inquadratura)
                                 </h4>
                                 <div class="space-y-3 bg-slate-50 p-4 rounded-xl border border-slate-100">
                                     <!-- Zoom Slider -->
                                     <div>
                                         <div class="flex justify-between text-xs font-semibold text-slate-500 mb-1">
                                             <span>🔍 Zoom</span>
-                                            <span id="label-editor-zoom" class="font-mono text-brand-gold">1.20x</span>
+                                            <span id="label-editor-zoom" class="font-mono text-brand-gold">1.00x</span>
                                         </div>
-                                        <input type="range" id="editor-zoom" min="1.2" max="3.0" step="0.05" value="1.0" class="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-brand-gold">
+                                        <input type="range" id="editor-zoom" min="1.0" max="3.0" step="0.05" value="1.0" class="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-brand-gold">
                                     </div>
                                     <!-- Vertical Position Slider -->
                                     <div>
@@ -4210,7 +4261,7 @@
                                     <!-- Editor Buttons -->
                                     <div class="flex gap-3 pt-2">
                                         <button type="button" id="btn-ripristina-immagine" class="flex-1 py-2 bg-white border border-slate-200 text-slate-600 font-bold text-xs rounded-xl hover:bg-slate-50 transition-all flex items-center justify-center gap-1">
-                                            🔄 Ripristina immagine
+                                            🔄 Reset inquadratura
                                         </button>
                                         <button type="button" id="btn-anteprima-sito" class="flex-1 py-2 bg-brand-gold/10 hover:bg-brand-gold/20 text-brand-gold font-bold text-xs rounded-xl transition-all flex items-center justify-center gap-1 border border-brand-gold/20">
                                             👁️ Anteprima sul sito
@@ -4250,6 +4301,9 @@
                                     </div>
                                 </div>
                             </div>
+
+                            <!-- Mini gallery strip in preview -->
+                            <div id="preview-gallery-strip" class="hidden w-full max-w-[280px] flex flex-wrap gap-2 justify-center pt-1"></div>
                         </div>
                     </div>
                 </div>
@@ -4259,7 +4313,7 @@
                     <button type="button" onclick="closeAddProductModal()" class="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition-all">
                         Annulla
                     </button>
-                    <button type="submit" class="px-5 py-2.5 bg-brand-gold hover:bg-brand-goldHover text-white font-bold text-xs rounded-xl shadow-md shadow-brand-gold/15 transition-all">
+                    <button type="submit" id="btn-salva-prodotto-modal" class="px-5 py-2.5 bg-brand-gold hover:bg-brand-goldHover text-white font-bold text-xs rounded-xl shadow-md shadow-brand-gold/15 transition-all">
                         Salva Prodotto
                     </button>
                 </div>
@@ -4320,6 +4374,121 @@
                         <p class="text-[10px] text-center text-slate-400 font-semibold uppercase tracking-wider">Anteprima interattiva in tempo reale</p>
                     </div>
                 </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL SOSTITUISCI / GESTISCI FOTO PRODOTTO ESISTENTE -->
+    <div id="replace-product-images-modal" class="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm hidden">
+        <div id="replace-images-modal-container" class="bg-white border border-slate-200 rounded-3xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden transform scale-95 opacity-0 transition-all duration-300 ease-out">
+            <div class="px-5 py-4 bg-slate-50 border-b border-slate-100 flex items-center justify-between shrink-0">
+                <div>
+                    <h3 class="text-base font-extrabold text-slate-900">🖼️ Gestione & Sostituzione Foto Prodotto</h3>
+                    <p id="replace-images-subtitle" class="text-xs text-slate-500 mt-0.5">Carica nuove foto, riordina o ripristina versioni precedenti. ID, prezzi, taglie e ordini non vengono toccati.</p>
+                </div>
+                <button type="button" onclick="closeReplaceImagesModal()" class="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-200/50">
+                    <span class="text-xl leading-none">✕</span>
+                </button>
+            </div>
+
+            <div class="p-5 overflow-y-auto flex-1 space-y-4">
+                <input type="hidden" id="replace-images-product-id">
+
+                <div id="replace-images-dropzone" class="border-2 border-dashed border-brand-gold/50 bg-amber-50/40 hover:bg-amber-50/70 rounded-2xl p-4 text-center transition-all cursor-pointer">
+                    <input type="file" id="replace-images-file-input" multiple accept="image/jpeg,image/png,image/webp,image/gif,image/avif" class="hidden">
+                    <div class="flex flex-col items-center gap-2">
+                        <div class="text-2xl">📤</div>
+                        <div class="text-xs font-bold text-slate-800">Trascina qui una o più nuove foto dal computer</div>
+                        <button type="button" onclick="document.getElementById('replace-images-file-input').click(); event.stopPropagation();" class="px-4 py-2 bg-brand-gold hover:bg-brand-goldHover text-white font-extrabold text-xs rounded-xl shadow-sm transition-all inline-flex items-center gap-1.5">
+                            <span>📁</span> Carica immagini
+                        </button>
+                    </div>
+                    <div id="replace-images-upload-progress" class="hidden mt-3 text-[11px] font-bold text-amber-800 bg-amber-100/80 border border-amber-200 rounded-xl px-3 py-1.5">
+                        ⏳ Caricamento su Supabase Storage in corso...
+                    </div>
+                </div>
+
+                <div id="replace-images-gallery" class="grid grid-cols-2 sm:grid-cols-3 gap-3"></div>
+
+                <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
+                    <div class="text-[11px] font-bold text-slate-600 uppercase tracking-wider">🔗 Aggiungi da URL Esterno (Facoltativo)</div>
+                    <div class="flex gap-2">
+                        <input type="text" id="replace-images-url-input" placeholder="https://... (facoltativo)" class="flex-1 bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-brand-gold">
+                        <button type="button" onclick="importaUrlEsternoInSostituzione()" class="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl shrink-0">➕ Aggiungi URL</button>
+                    </div>
+                    <div id="replace-images-url-status" class="hidden text-[11px] rounded-lg px-2.5 py-1.5 font-semibold"></div>
+                </div>
+
+                <div id="replace-images-history-box" class="hidden bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[11px] font-bold text-slate-700 uppercase tracking-wider">↩️ Ripristina Immagini Precedenti</span>
+                        <span id="replace-images-history-count" class="text-[10px] font-bold text-slate-500"></span>
+                    </div>
+                    <div id="replace-images-history-list" class="space-y-1.5 max-h-40 overflow-y-auto"></div>
+                </div>
+            </div>
+
+            <div class="px-5 py-3.5 bg-slate-50 border-t border-slate-100 flex justify-end gap-3 shrink-0">
+                <button type="button" onclick="closeReplaceImagesModal()" class="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl">Annulla</button>
+                <button type="button" id="btn-salva-sostituzione-foto" onclick="salvaSostituzioneImmaginiProdotto()" class="px-5 py-2.5 bg-brand-gold hover:bg-brand-goldHover text-white font-bold text-xs rounded-xl shadow-md">
+                    💾 Salva Nuove Immagini
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL GESTIONE FOTO RIGA ANTEPRIMA IMPORTAZIONE JSON -->
+    <div id="import-row-images-modal" class="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm hidden">
+        <div id="import-row-images-container" class="bg-white border border-slate-200 rounded-3xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden transform scale-95 opacity-0 transition-all duration-300 ease-out">
+            <div class="px-5 py-4 bg-slate-50 border-b border-slate-100 flex items-center justify-between shrink-0">
+                <div>
+                    <h3 class="text-base font-extrabold text-slate-900">🖼️ Gestisci Foto Prodotto in Importazione</h3>
+                    <p id="import-row-images-subtitle" class="text-xs text-slate-500 mt-0.5">Carica foto dal computer, sostituisci quella del fornitore, aggiungi foto secondarie o scegli la principale.</p>
+                </div>
+                <button type="button" onclick="closeImportRowImagesModal()" class="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-200/50">
+                    <span class="text-xl leading-none">✕</span>
+                </button>
+            </div>
+
+            <div class="p-5 overflow-y-auto flex-1 space-y-4">
+                <input type="hidden" id="import-row-images-index">
+
+                <div id="import-row-images-dropzone" class="border-2 border-dashed border-brand-gold/50 bg-amber-50/40 hover:bg-amber-50/70 rounded-2xl p-4 text-center transition-all cursor-pointer">
+                    <input type="file" id="import-row-images-file-input" multiple accept="image/jpeg,image/png,image/webp,image/gif,image/avif" class="hidden">
+                    <input type="file" id="import-row-images-replace-input" multiple accept="image/jpeg,image/png,image/webp,image/gif,image/avif" class="hidden">
+                    <div class="flex flex-col items-center gap-2">
+                        <div class="text-2xl">📤</div>
+                        <div class="text-xs font-bold text-slate-800">Trascina qui le fotografie dal computer</div>
+                        <div class="flex flex-wrap items-center justify-center gap-2 mt-1">
+                            <button type="button" onclick="document.getElementById('import-row-images-file-input').click(); event.stopPropagation();" class="px-3.5 py-2 bg-brand-gold hover:bg-brand-goldHover text-white font-extrabold text-xs rounded-xl shadow-sm inline-flex items-center gap-1.5">
+                                <span>➕</span> Aggiungi foto secondarie / carica
+                            </button>
+                            <button type="button" onclick="document.getElementById('import-row-images-replace-input').click(); event.stopPropagation();" class="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-sm inline-flex items-center gap-1.5">
+                                <span>🔄</span> Sostituisci foto importata
+                            </button>
+                        </div>
+                    </div>
+                    <div id="import-row-images-upload-progress" class="hidden mt-3 text-[11px] font-bold text-amber-800 bg-amber-100/80 border border-amber-200 rounded-xl px-3 py-1.5">
+                        ⏳ Caricamento su Supabase Storage in corso...
+                    </div>
+                </div>
+
+                <div id="import-row-images-gallery" class="grid grid-cols-2 sm:grid-cols-3 gap-3"></div>
+
+                <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
+                    <div class="text-[11px] font-bold text-slate-600 uppercase tracking-wider">🔗 URL Esterno Fornitore (Facoltativo)</div>
+                    <div class="flex gap-2">
+                        <input type="text" id="import-row-url-input" placeholder="https://... (facoltativo)" class="flex-1 bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-brand-gold">
+                        <button type="button" onclick="aggiungiUrlInImportRowModal()" class="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-xl shrink-0">➕ Aggiungi URL</button>
+                    </div>
+                    <div id="import-row-url-status" class="hidden text-[11px] rounded-lg px-2.5 py-1.5 font-semibold"></div>
+                </div>
+            </div>
+
+            <div class="px-5 py-3.5 bg-slate-50 border-t border-slate-100 flex justify-end gap-3 shrink-0">
+                <button type="button" onclick="closeImportRowImagesModal()" class="px-5 py-2.5 bg-brand-gold hover:bg-brand-goldHover text-white font-bold text-xs rounded-xl shadow-md">
+                    ✓ Fatto
+                </button>
             </div>
         </div>
     </div>
@@ -8163,9 +8332,15 @@
                             </div>
                         </div>
                         <div class="text-xs space-y-2.5">
-                            <div>
-                                <label class="text-[10px] font-bold text-white/60 block mb-1">Indirizzo</label>
-                                <input type="text" id="so-indirizzo" placeholder="Via Roma 10" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white focus:outline-none focus:border-brand-gold">
+                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                <div class="sm:col-span-2">
+                                    <label class="text-[10px] font-bold text-white/60 block mb-1">Indirizzo</label>
+                                    <input type="text" id="so-indirizzo" placeholder="Via Roma 10" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white focus:outline-none focus:border-brand-gold">
+                                </div>
+                                <div>
+                                    <label class="text-[10px] font-bold text-white/60 block mb-1">Paese</label>
+                                    <input type="text" id="so-paese" placeholder="Es. Italia" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white focus:outline-none focus:border-brand-gold">
+                                </div>
                             </div>
                             <div class="grid grid-cols-3 gap-2">
                                 <div>
@@ -8303,9 +8478,16 @@
                 </div>
             </div>
 
-            <div class="px-6 py-4 border-t border-white/10 bg-[#0B0B0B] flex justify-end gap-3 shrink-0">
-                <button type="button" onclick="chiudiModalOrdineSingolo()" class="px-5 py-2.5 bg-white/5 hover:bg-white/10 text-white border border-white/10 font-bold text-xs rounded-xl cursor-pointer">Annulla</button>
-                <button type="button" id="btn-salva-ordine-singolo" onclick="salvaOrdineSingolo()" class="px-5 py-2.5 bg-brand-gold hover:bg-amber-400 text-slate-950 font-black text-xs rounded-xl shadow-md cursor-pointer">💾 Salva Ordine Singolo</button>
+            <div class="px-6 py-4 border-t border-white/10 bg-[#0B0B0B] flex flex-wrap items-center justify-between gap-3 shrink-0">
+                <div>
+                    <button type="button" id="btn-so-modal-shipping-preview" onclick="apriAnteprimaSpedizioneOrdineCorrente()" class="hidden px-4 py-2.5 bg-[#161616] hover:bg-white/10 text-brand-gold border border-brand-gold/40 font-extrabold text-xs rounded-xl cursor-pointer inline-flex items-center gap-1.5">
+                        <span>📋</span> Anteprima &amp; Copia Dati Spedizione
+                    </button>
+                </div>
+                <div class="flex items-center gap-3 ml-auto">
+                    <button type="button" onclick="chiudiModalOrdineSingolo()" class="px-5 py-2.5 bg-white/5 hover:bg-white/10 text-white border border-white/10 font-bold text-xs rounded-xl cursor-pointer">Annulla</button>
+                    <button type="button" id="btn-salva-ordine-singolo" onclick="salvaOrdineSingolo()" class="px-5 py-2.5 bg-brand-gold hover:bg-amber-400 text-slate-950 font-black text-xs rounded-xl shadow-md cursor-pointer">💾 Salva Ordine Singolo</button>
+                </div>
             </div>
         </div>
     </div>
@@ -8336,9 +8518,15 @@
                         <input type="text" id="cli-instagram" placeholder="@username" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white focus:outline-none focus:border-brand-gold">
                     </div>
                 </div>
-                <div>
-                    <label class="text-[10px] font-bold text-white/60 uppercase block mb-1">Indirizzo</label>
-                    <input type="text" id="cli-indirizzo" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white focus:outline-none focus:border-brand-gold">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div class="sm:col-span-2">
+                        <label class="text-[10px] font-bold text-white/60 uppercase block mb-1">Indirizzo</label>
+                        <input type="text" id="cli-indirizzo" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white focus:outline-none focus:border-brand-gold">
+                    </div>
+                    <div>
+                        <label class="text-[10px] font-bold text-white/60 uppercase block mb-1">Paese</label>
+                        <input type="text" id="cli-paese" placeholder="Es. Italia" class="w-full px-3 py-2 bg-[#161616] border border-white/10 rounded-xl text-white focus:outline-none focus:border-brand-gold">
+                    </div>
                 </div>
                 <div class="grid grid-cols-3 gap-3">
                     <div>
@@ -8407,10 +8595,42 @@
         </div>
     </div>
 
+    <!-- MODAL: ANTEPRIMA & COPIA DATI SPEDIZIONE ORDINE SINGOLO -->
+    <div id="modal-anteprima-spedizione-singolo" class="fixed inset-0 z-[70] flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm hidden">
+        <div class="bg-[#111111] border border-brand-gold/30 rounded-3xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden text-white">
+            <div class="px-6 py-4 border-b border-white/10 bg-[#0B0B0B] flex items-center justify-between shrink-0">
+                <div>
+                    <h3 class="text-base font-black text-white flex items-center gap-2">
+                        <span>📦</span> Dati Spedizione per Fornitore
+                        <span id="so-shipping-preview-order-num" class="text-brand-gold font-mono text-sm">SING-00000</span>
+                    </h3>
+                    <p class="text-[11px] text-white/60 mt-0.5">Testo pronto per l'invio al fornitore (letto esclusivamente dal record dell'ordine singolo).</p>
+                </div>
+                <button type="button" onclick="chiudiAnteprimaSpedizioneOrdineSingolo()" class="w-8 h-8 rounded-full bg-white/5 hover:bg-white/15 text-white border border-white/10 font-bold flex items-center justify-center cursor-pointer">✕</button>
+            </div>
+
+            <div class="p-5 sm:p-6 overflow-y-auto space-y-3.5 text-xs">
+                <div id="so-shipping-preview-missing" class="hidden p-3 rounded-xl bg-amber-950/50 border border-amber-500/35 text-amber-200 text-[11px] font-medium"></div>
+                <div id="so-shipping-copied-banner" class="hidden p-3 rounded-xl bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 text-xs font-extrabold flex items-center gap-2">
+                    <span>✅</span>
+                    <span>DATI DI SPEDIZIONE COPIATI!</span>
+                </div>
+                <pre id="so-shipping-preview-text" class="p-4 rounded-2xl bg-[#0B0B0B] border border-white/10 text-slate-100 font-mono text-xs leading-relaxed whitespace-pre-wrap select-all overflow-x-auto"></pre>
+            </div>
+
+            <div class="px-6 py-4 border-t border-white/10 bg-[#0B0B0B] flex flex-wrap items-center justify-end gap-3 shrink-0">
+                <button type="button" onclick="chiudiAnteprimaSpedizioneOrdineSingolo()" class="px-5 py-2.5 bg-white/5 hover:bg-white/10 text-white border border-white/10 font-bold text-xs rounded-xl cursor-pointer">Chiudi</button>
+                <button type="button" id="btn-so-preview-copy" onclick="copiaDaAnteprimaSpedizioneOrdineSingolo()" class="px-5 py-2.5 bg-brand-gold hover:bg-amber-400 text-slate-950 font-black text-xs rounded-xl shadow-md cursor-pointer inline-flex items-center gap-1.5">
+                    <span>📋</span> COPIA DATI SPEDIZIONE
+                </button>
+            </div>
+        </div>
+    </div>
+
     <!-- Scripts -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="/admin/auth.js"></script>
     <script src="/admin/admin.js?v=2.0.7" defer></script>
-    <script src="/admin/single_orders.js?v=1.0.0" defer></script>
+    <script src="/admin/single_orders.js?v=1.0.7" defer></script>
 </body>
 </html>

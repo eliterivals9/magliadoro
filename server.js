@@ -680,16 +680,27 @@ function validaDatiProdotto(p, riga, squadreValide, campionatiValidi) {
     }
   }
 
-  // 8. Immagine principale
+  // 8. Immagine principale / Galleria immagini
+  const immaginiInput = Array.isArray(p.immagini) ? p.immagini.filter(Boolean) : [];
   const immagine = p.immagine;
-  if (!immagine || typeof immagine !== 'string' || immagine.trim() === '') {
+  const hasMainImg = typeof immagine === 'string' && immagine.trim() !== '';
+  if (!hasMainImg && immaginiInput.length === 0) {
     errori.push("Immagine principale mancante");
   } else {
-    const imgTrim = immagine.trim();
-    if (imgTrim.startsWith('http://') || imgTrim.startsWith('https://') || imgTrim.startsWith('//')) {
-      // URL remoto valido
+    const firstGalleryUrl = immaginiInput[0] && typeof immaginiInput[0] === 'object'
+      ? (immaginiInput[0].url || immaginiInput[0].src || '')
+      : (immaginiInput[0] || '');
+    const imgTrim = String(hasMainImg ? immagine : firstGalleryUrl).trim();
+    if (imgTrim.startsWith('/uploads/') || imgTrim.startsWith('uploads/')) {
+      errori.push("Percorsi locali effimeri (/uploads/) non ammessi. L'immagine deve risiedere su Supabase Storage.");
+    } else if (
+      imgTrim.startsWith('http://') ||
+      imgTrim.startsWith('https://') ||
+      imgTrim.startsWith('//') ||
+      imgTrim.startsWith('data:image/')
+    ) {
+      // URL remoto o Data URL immagine valido
     } else {
-      // Percorso locale, controlliamo che esista davvero
       const localPath = path.join(__dirname, imgTrim);
       if (!fs.existsSync(localPath)) {
         errori.push(`Immagine non trovata nel percorso locale: '${imgTrim}'`);
@@ -3854,6 +3865,9 @@ let singleOrderController = null;
 
 function __setSupabaseTestClients(overrides = null) {
   supabaseTestOverrides = overrides;
+  if (typeof invalidateProductsCache === 'function') {
+    invalidateProductsCache();
+  }
   if (!overrides) {
     supabaseClient = null;
     supabaseAdminClient = null;
@@ -3954,7 +3968,44 @@ function getServiceRoleOnlySupabaseClient() {
 function isSupabaseStorageProductUrl(url) {
   if (!url || typeof url !== 'string') return false;
   const clean = url.split('#')[0].trim();
-  return clean.includes('.supabase.co/storage/v1/object/public/prodotti/');
+  return clean.includes('.supabase.co/storage/v1/object/public/prodotti/') || clean.includes('/storage/v1/object/public/prodotti/');
+}
+
+function getRequiredServiceRoleSupabaseClient() {
+  const serviceClient = getServiceRoleOnlySupabaseClient();
+  if (serviceClient) return serviceClient;
+  const hasAnySupabaseUrl = Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_URL.trim()) ||
+    Boolean(supabaseTestOverrides && supabaseTestOverrides.client);
+  if (hasAnySupabaseUrl) {
+    const err = new Error("Operazione amministrativa bloccata: chiave SUPABASE_SERVICE_ROLE_KEY (service_role) obbligatoria.");
+    err.code = 'SERVICE_ROLE_REQUIRED';
+    err.statusCode = 503;
+    throw err;
+  }
+  return null;
+}
+
+function isBlockedPrivateOrLocalUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return true;
+    const host = (parsed.hostname || '').toLowerCase();
+    if (!host) return true;
+    if (host === 'localhost' || host === '::1' || host.endsWith('.local') || host.endsWith('.internal')) return true;
+    // IPv4 private / loopback / link-local
+    const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (ipv4) {
+      const a = Number(ipv4[1]);
+      const b = Number(ipv4[2]);
+      if (a === 10 || a === 127 || a === 0) return true;
+      if (a === 169 && b === 254) return true;
+      if (a === 172 && b >= 16 && b <= 31) return true;
+      if (a === 192 && b === 168) return true;
+    }
+    return false;
+  } catch (e) {
+    return true;
+  }
 }
 
 /**
@@ -3977,24 +4028,37 @@ function hasValidImageMagicBytes(buf) {
   return false;
 }
 
+const MAX_PRODUCT_IMAGE_BYTES = 15 * 1024 * 1024; // 15 MB
+
 /**
  * Valida rigorosamente un buffer di immagine prima della conversione o dell'upload:
- * - Dimensione minima (> 100 bytes)
- * - Assenza di firme HTML o challenge anti-bot (Cloudflare, CAPTCHA, etc.)
- * - Assenza di JSON di errore
+ * - Dimensione valida (100 byte .. 15 MB)
+ * - Assenza di firme HTML o risposte testuali/JSON
  * - Magic bytes validi
  * - Validazione e decodifica metadati con Sharp (width & height > 0)
  */
 async function validaBufferImmagine(buffer) {
   if (!buffer || !Buffer.isBuffer(buffer)) {
-    throw new Error("Dati immagine non validi o formato buffer mancante.");
+    const err = new Error("Dati immagine non validi o formato buffer mancante.");
+    err.code = 'INVALID_IMAGE_FORMAT';
+    err.statusCode = 400;
+    throw err;
   }
 
   if (buffer.length < 100) {
-    throw new Error(`Contenuto immagine troppo piccolo (${buffer.length} byte), possibile payload corrotto o nullo.`);
+    const err = new Error(`Contenuto immagine troppo piccolo (${buffer.length} byte), possibile payload corrotto o nullo.`);
+    err.code = 'INVALID_IMAGE_FORMAT';
+    err.statusCode = 422;
+    throw err;
   }
 
-  // Analisi primi 1024 byte per individuare HTML / bot challenge / errori testo
+  if (buffer.length > MAX_PRODUCT_IMAGE_BYTES) {
+    const err = new Error(`Immagine troppo pesante (${(buffer.length / (1024 * 1024)).toFixed(1)} MB). Limite massimo: 15 MB.`);
+    err.code = 'IMAGE_TOO_LARGE';
+    err.statusCode = 413;
+    throw err;
+  }
+
   const headerSample = buffer.subarray(0, Math.min(buffer.length, 1024)).toString('utf8').toLowerCase();
   const htmlSignatures = [
     '<!doctype', '<html', '<head', '<body', '<script',
@@ -4006,132 +4070,193 @@ async function validaBufferImmagine(buffer) {
 
   for (const sig of htmlSignatures) {
     if (headerSample.includes(sig)) {
-      throw new Error(`Contenuto non valido: rilevata risposta HTML / challenge anti-bot ('${sig}') invece di un'immagine valida.`);
+      const err = new Error(`Contenuto non valido: il server esterno ha restituito HTML ('${sig}') invece di un file immagine. Puoi caricare l'immagine manualmente dal computer.`);
+      err.code = 'SUPPLIER_RETURNED_HTML';
+      err.statusCode = 422;
+      throw err;
     }
   }
 
-  // Verifica che non sia un JSON di errore
   const firstChar = buffer[0];
-  if (firstChar === 0x7B || firstChar === 0x5B) { // '{' or '['
+  if (firstChar === 0x7B || firstChar === 0x5B) {
     try {
       JSON.parse(buffer.toString('utf8'));
-      throw new Error("Contenuto non valido: il server fornitore ha restituito dati JSON anziché un'immagine.");
+      const err = new Error("Contenuto non valido: il server esterno ha restituito dati JSON anziché un'immagine.");
+      err.code = 'INVALID_IMAGE_FORMAT';
+      err.statusCode = 422;
+      throw err;
     } catch (jsonErr) {
-      if (jsonErr.message.includes("Contenuto non valido")) throw jsonErr;
+      if (jsonErr.code === 'INVALID_IMAGE_FORMAT') throw jsonErr;
     }
   }
 
-  // Controllo magic bytes
   if (!hasValidImageMagicBytes(buffer)) {
-    throw new Error("Firma file (magic bytes) non riconosciuta come immagine valida (JPEG, PNG, WebP, GIF, AVIF, BMP).");
+    const err = new Error("Firma file (magic bytes) non riconosciuta come immagine valida (JPEG, PNG, WebP, GIF, AVIF, BMP).");
+    err.code = 'INVALID_IMAGE_FORMAT';
+    err.statusCode = 422;
+    throw err;
   }
 
-  // Validazione decodifica e metadati Sharp
   let metadata;
   try {
     metadata = await sharp(buffer).metadata();
   } catch (sharpErr) {
-    throw new Error(`Decodifica immagine fallita: ${sharpErr.message}`);
+    const err = new Error(`Decodifica immagine fallita: ${sharpErr.message}`);
+    err.code = 'INVALID_IMAGE_FORMAT';
+    err.statusCode = 422;
+    throw err;
   }
 
   if (!metadata || !metadata.width || !metadata.height) {
-    throw new Error("Metadati immagine non validi (dimensioni width/height assenti o non leggibili).");
+    const err = new Error("Metadati immagine non validi (dimensioni width/height assenti o non leggibili).");
+    err.code = 'INVALID_IMAGE_FORMAT';
+    err.statusCode = 422;
+    throw err;
   }
 
   return metadata;
 }
 
 /**
- * Scarica un'immagine da un server fornitore remoto gestendo tentativi multipli (retry)
- * e rotazione degli header HTTP per superare filtri WAF / hotlink protection / 403 / 429.
+ * Scarica un'immagine da un URL esterno con richiesta HTTP standard e trasparente,
+ * SENZA aggirare eventuali protezioni del fornitore.
+ * Valida scheme/SSRF, segue fino a 3 redirect sicuri e verifica allowlist Content-Type.
  */
 async function downloadSupplierImageWithRetry(targetFetchUrl) {
-  const cleanUrl = targetFetchUrl.split('#')[0].trim();
+  let currentUrl = String(targetFetchUrl || '').split('#')[0].trim();
+  if (isBlockedPrivateOrLocalUrl(currentUrl)) {
+    const err = new Error(`URL immagine non consentito o non pubblico: ${currentUrl}`);
+    err.code = 'SSRF_BLOCKED';
+    err.statusCode = 400;
+    throw err;
+  }
 
-  // Mappa di strategie di header HTTP per aggirare blocchi anti-bot o 403 del fornitore
-  const headerStrategies = [
-    {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
-      'Accept': 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
-      'Referer': 'https://jerseys-catalog.com/'
-    },
-    {
-      'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
-      'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8'
-    },
-    {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:125.0) Gecko/20100101 Firefox/125.0',
-      'Accept': 'image/webp,image/png,image/svg+xml,image/*,*/*;q=0.8'
-    }
+  const allowedContentTypes = [
+    'image/jpeg',
+    'image/jpg',
+    'image/png',
+    'image/webp',
+    'image/gif',
+    'image/avif',
+    'image/bmp',
+    'application/octet-stream'
   ];
 
-  let lastErrorMsg = '';
+  const standardHeaders = {
+    'User-Agent': 'MagliaDOro-CatalogImporter/1.0',
+    'Accept': 'image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8'
+  };
 
-  for (let attempt = 0; attempt < headerStrategies.length; attempt++) {
-    const headers = headerStrategies[attempt];
+  let resp = null;
+  const maxRedirects = 3;
+
+  for (let hop = 0; hop <= maxRedirects; hop++) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 12000);
-
     try {
-      const resp = await fetch(cleanUrl, {
-        headers,
+      resp = await fetch(currentUrl, {
+        headers: standardHeaders,
+        redirect: 'manual',
         signal: controller.signal
       });
       clearTimeout(timeoutId);
-
-      if (!resp.ok) {
-        lastErrorMsg = `[ERRORE DOWNLOAD FORNITORE HTTP ${resp.status}] Il server del fornitore ha risposto con codice ${resp.status} ${resp.statusText}. URL: ${cleanUrl}`;
-        if (attempt < headerStrategies.length - 1) {
-          await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
-          continue;
-        }
-        throw new Error(lastErrorMsg);
-      }
-
-      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
-      if (contentType.includes('text/html') || contentType.includes('application/json') || contentType.includes('text/plain')) {
-        lastErrorMsg = `[ERRORE FORMATO FORNITORE] Il server esterno ha risposto con '${contentType}' anziché con un file immagine. URL: ${cleanUrl}`;
-        if (attempt < headerStrategies.length - 1) {
-          await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
-          continue;
-        }
-        throw new Error(lastErrorMsg);
-      }
-
-      const arrayBuf = await resp.arrayBuffer();
-      const buf = Buffer.from(arrayBuf);
-      if (buf.length < 50) {
-        lastErrorMsg = `[ERRORE DIMENSIONE IMMAGINE] Il file scaricato ha dimensione insufficiente (${buf.length} byte). URL: ${cleanUrl}`;
-        if (attempt < headerStrategies.length - 1) {
-          await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
-          continue;
-        }
-        throw new Error(lastErrorMsg);
-      }
-
-      return buf;
-    } catch (err) {
+    } catch (netErr) {
       clearTimeout(timeoutId);
-      lastErrorMsg = err.message.startsWith('[ERRORE') ? err.message : `[ERRORE RETE FORNITORE] Impossibile connettersi al server del fornitore (${err.message}). URL: ${cleanUrl}`;
-      if (attempt < headerStrategies.length - 1) {
-        await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
-      }
+      const err = new Error(`[ERRORE RETE FORNITORE] Impossibile scaricare l'immagine (${netErr.message}). Carica la foto manualmente dal computer.`);
+      err.code = 'SUPPLIER_NETWORK_ERROR';
+      err.statusCode = 422;
+      throw err;
     }
+
+    if (resp.status >= 300 && resp.status < 400) {
+      const loc = resp.headers.get('location');
+      if (!loc || hop === maxRedirects) {
+        const err = new Error(`[ERRORE REDIRECT FORNITORE] Il server esterno ha restituito troppi redirect o un redirect non valido. Carica la foto manualmente dal computer.`);
+        err.code = 'SUPPLIER_REDIRECT_ERROR';
+        err.statusCode = 422;
+        throw err;
+      }
+      let nextUrl;
+      try {
+        nextUrl = new URL(loc, currentUrl).toString();
+      } catch (e) {
+        const err = new Error(`[ERRORE REDIRECT FORNITORE] Destinazione redirect non valida.`);
+        err.code = 'SUPPLIER_REDIRECT_ERROR';
+        err.statusCode = 422;
+        throw err;
+      }
+      if (isBlockedPrivateOrLocalUrl(nextUrl)) {
+        const err = new Error(`Redirect verso destinazione non consentita bloccato.`);
+        err.code = 'SSRF_BLOCKED';
+        err.statusCode = 400;
+        throw err;
+      }
+      currentUrl = nextUrl;
+      continue;
+    }
+
+    break;
   }
 
-  throw new Error(lastErrorMsg || `Impossibile scaricare l'immagine da ${cleanUrl} dopo tentativi multipli.`);
+  if (!resp || !resp.ok) {
+    const status = resp ? resp.status : 0;
+    const statusText = resp ? resp.statusText : '';
+    const err = new Error(`[ERRORE DOWNLOAD FORNITORE HTTP ${status}] Il server esterno non consente il download diretto o ha risposto con codice ${status} ${statusText}. Carica l'immagine manualmente dal computer.`);
+    err.code = (status === 401 || status === 403) ? 'SUPPLIER_BLOCKED' : 'SUPPLIER_HTTP_ERROR';
+    err.statusCode = 422;
+    throw err;
+  }
+
+  const rawCt = (resp.headers.get('content-type') || '').toLowerCase();
+  const mimeType = rawCt.split(';')[0].trim();
+
+  if (mimeType && !allowedContentTypes.includes(mimeType)) {
+    const isHtml = mimeType.includes('html') || mimeType.includes('xhtml');
+    const err = new Error(`[ERRORE FORMATO FORNITORE] Il server esterno ha risposto con '${mimeType}' anziché con un file immagine. Puoi caricare l'immagine manualmente dal computer.`);
+    err.code = isHtml ? 'SUPPLIER_RETURNED_HTML' : 'INVALID_IMAGE_FORMAT';
+    err.statusCode = 422;
+    throw err;
+  }
+
+  const contentLengthHeader = Number(resp.headers.get('content-length') || 0);
+  if (contentLengthHeader > MAX_PRODUCT_IMAGE_BYTES) {
+    const err = new Error(`File remoto troppo pesante (${(contentLengthHeader / (1024 * 1024)).toFixed(1)} MB). Limite: 15 MB.`);
+    err.code = 'IMAGE_TOO_LARGE';
+    err.statusCode = 413;
+    throw err;
+  }
+
+  const arrayBuf = await resp.arrayBuffer();
+  const buf = Buffer.from(arrayBuf);
+  if (buf.length < 50) {
+    const err = new Error(`[ERRORE DIMENSIONE IMMAGINE] Il file scaricato ha dimensione insufficiente (${buf.length} byte).`);
+    err.code = 'INVALID_IMAGE_FORMAT';
+    err.statusCode = 422;
+    throw err;
+  }
+  if (buf.length > MAX_PRODUCT_IMAGE_BYTES) {
+    const err = new Error(`File remoto troppo pesante (${(buf.length / (1024 * 1024)).toFixed(1)} MB). Limite: 15 MB.`);
+    err.code = 'IMAGE_TOO_LARGE';
+    err.statusCode = 413;
+    throw err;
+  }
+
+  return buf;
 }
 
 /**
- * Funzione centralizzata per acquisizione, validazione, conversione (WebP 300x300 qualità 80),
- * caricamento e verifica su Supabase Storage (bucket 'prodotti').
- * 
- * Ritorna { success: true, publicUrl, filename, alreadyMigrated } oppure solleva un'eccezione.
- * NON scrive MAI su filesystem locale né accetta fallback effimeri.
+ * Funzione centralizzata per acquisizione, validazione, conversione ad alta risoluzione
+ * (fino a 1600 px sul lato maggiore, proporzioni originali) + thumbnail catalogo (fino a 480 px),
+ * caricamento esclusivo tramite service_role su Supabase Storage (bucket 'prodotti').
+ *
+ * Ritorna { success: true, publicUrl, thumbnailUrl, filename, thumbFilename, width, height, source, alreadyMigrated }.
  */
-async function processAndPersistProductImage({ imageSource, productId = null, originalUrl = '' }) {
+async function processAndPersistProductImage({ imageSource, productId = null, originalUrl = '', sourceType = null }) {
   if (!imageSource && !originalUrl) {
-    throw new Error("Nessuna sorgente immagine fornita.");
+    const err = new Error("Nessuna sorgente immagine fornita.");
+    err.code = 'MISSING_IMAGE_SOURCE';
+    err.statusCode = 400;
+    throw err;
   }
 
   const candidate = (typeof imageSource === 'string' ? imageSource : (originalUrl || '')).trim();
@@ -4141,77 +4266,140 @@ async function processAndPersistProductImage({ imageSource, productId = null, or
     return {
       success: true,
       publicUrl: candidate,
-      alreadyMigrated: true
+      thumbnailUrl: candidate,
+      alreadyMigrated: true,
+      source: sourceType || 'storage'
     };
   }
 
   // 2. Rifiuta categoricamente path locali effimeri
   if (candidate && (candidate.startsWith('/uploads/') || candidate.startsWith('uploads/'))) {
-    throw new Error("I percorsi locali effimeri (/uploads/prodotti/) non sono ammessi come sorgente persistente.");
+    const err = new Error("I percorsi locali effimeri (/uploads/prodotti/) non sono ammessi come sorgente persistente.");
+    err.code = 'INVALID_IMAGE_PATH';
+    err.statusCode = 400;
+    throw err;
   }
 
-  const supabase = getSupabaseAdminClient() || getSupabaseClient();
-  if (!supabase) {
-    throw new Error("Client Supabase non disponibile sul server per l'upload su Supabase Storage.");
+  // 3. Usa ESCLUSIVAMENTE client Supabase con service_role per upload amministrativi
+  const supabaseService = getServiceRoleOnlySupabaseClient();
+  if (!supabaseService) {
+    const err = new Error("Upload amministrativo bloccato: client Supabase service_role non disponibile sul server.");
+    err.code = 'SERVICE_ROLE_REQUIRED';
+    err.statusCode = 503;
+    throw err;
   }
 
   let rawBuffer = null;
+  let detectedSource = sourceType || 'manual';
 
-  // 3. Acquisizione del buffer: Data URL, Buffer, o HTTP URL esterno
+  // 4. Acquisizione del buffer: Data URL, Buffer, o HTTP URL esterno
   if (Buffer.isBuffer(imageSource)) {
     rawBuffer = imageSource;
+    detectedSource = sourceType || 'manual';
   } else if (typeof imageSource === 'string' && imageSource.startsWith('data:')) {
-    const base64Clean = imageSource.replace(/^data:[^;]+;base64,/, '');
+    const commaIdx = imageSource.indexOf(',');
+    if (commaIdx === -1 || !imageSource.slice(0, commaIdx).includes(';base64')) {
+      const err = new Error("Data URL immagine non valido (codifica base64 richiesta).");
+      err.code = 'INVALID_IMAGE_FORMAT';
+      err.statusCode = 400;
+      throw err;
+    }
+    const base64Clean = imageSource.slice(commaIdx + 1);
     rawBuffer = Buffer.from(base64Clean, 'base64');
+    detectedSource = sourceType || 'manual';
   } else if (typeof imageSource === 'string' && (imageSource.startsWith('http://') || imageSource.startsWith('https://'))) {
     rawBuffer = await downloadSupplierImageWithRetry(imageSource);
+    detectedSource = sourceType || 'url';
   } else {
-    throw new Error("Formato sorgente immagine non supportato (richiesto Buffer, data URL o URL HTTP/HTTPS).");
+    const err = new Error("Formato sorgente immagine non supportato (richiesto Buffer, data URL o URL HTTP/HTTPS).");
+    err.code = 'INVALID_IMAGE_FORMAT';
+    err.statusCode = 400;
+    throw err;
   }
 
-  // 4. Validazione dell'immagine (magic bytes, html check, sharp decode)
-  await validaBufferImmagine(rawBuffer);
+  // 5. Validazione rigorosa dell'immagine (magic bytes, html check, sharp decode)
+  const metadata = await validaBufferImmagine(rawBuffer);
 
-  // 5. Conversione uniforme nel formato catalogo: WebP 300x300 qualità 80
-  let webpBuffer;
+  // 6. Conversione ad ALTA RISOLUZIONE (max 1600 px sul lato maggiore, proporzioni originali)
+  let highResBuffer;
+  let highResMeta;
   try {
-    webpBuffer = await sharp(rawBuffer)
-      .resize(300, 300, { fit: 'cover' })
+    highResBuffer = await sharp(rawBuffer)
+      .rotate()
+      .resize(1600, 1600, { fit: 'inside', withoutEnlargement: true })
+      .webp({ quality: 86 })
+      .toBuffer();
+    highResMeta = await sharp(highResBuffer).metadata();
+  } catch (convErr) {
+    const err = new Error(`Errore durante la conversione WebP alta risoluzione: ${convErr.message}`);
+    err.code = 'IMAGE_PROCESSING_ERROR';
+    err.statusCode = 500;
+    throw err;
+  }
+
+  // 7. Generazione THUMBNAIL separata per il catalogo (max 480 px, proporzioni originali)
+  let thumbBuffer;
+  try {
+    thumbBuffer = await sharp(rawBuffer)
+      .rotate()
+      .resize(480, 480, { fit: 'inside', withoutEnlargement: true })
       .webp({ quality: 80 })
       .toBuffer();
-  } catch (convErr) {
-    throw new Error(`Errore durante la conversione in WebP 300x300: ${convErr.message}`);
+  } catch (thumbErr) {
+    thumbBuffer = highResBuffer;
   }
 
-  // 6. Generazione nome file deterministico basato su hash dei byte WebP (deduplicazione)
-  const hash = crypto.createHash('sha256').update(webpBuffer).digest('hex').substring(0, 16);
-  const filename = `img_${hash}.webp`;
+  // 8. Nomi file deterministici basati su hash (deduplicazione automatica)
+  const hdHash = crypto.createHash('sha256').update(highResBuffer).digest('hex').substring(0, 16);
+  const filename = `img_hd_${hdHash}.webp`;
 
-  // 7. Upload su Supabase Storage (bucket 'prodotti')
-  const { error: uploadError } = await supabase.storage
+  const thumbHash = crypto.createHash('sha256').update(thumbBuffer).digest('hex').substring(0, 16);
+  const thumbFilename = `img_thumb_${thumbHash}.webp`;
+
+  // 9. Upload versione Alta Risoluzione su Supabase Storage (bucket 'prodotti') tramite service_role
+  const { error: uploadError } = await supabaseService.storage
     .from('prodotti')
-    .upload(filename, webpBuffer, {
+    .upload(filename, highResBuffer, {
       contentType: 'image/webp',
+      cacheControl: '31536000',
       upsert: true
     });
 
   if (uploadError) {
-    throw new Error(`Errore caricamento su Supabase Storage bucket 'prodotti': ${uploadError.message}`);
+    throw new Error(`Errore caricamento immagine alta risoluzione su Supabase Storage bucket 'prodotti': ${uploadError.message}`);
   }
 
-  // 8. Ottenimento dell'URL pubblico
-  const { data: pubData } = supabase.storage.from('prodotti').getPublicUrl(filename);
+  const { data: pubData } = supabaseService.storage.from('prodotti').getPublicUrl(filename);
   if (!pubData || !pubData.publicUrl) {
     throw new Error("Impossibile generare l'URL pubblico per il file caricato su Supabase Storage.");
   }
   const persistentUrl = pubData.publicUrl;
 
-  // 9. Verifica di esistenza effettiva del file nello Storage
+  // 10. Upload Thumbnail separata su Supabase Storage (bucket 'prodotti') tramite service_role
+  let thumbnailUrl = persistentUrl;
+  const { error: thumbUploadError } = await supabaseService.storage
+    .from('prodotti')
+    .upload(thumbFilename, thumbBuffer, {
+      contentType: 'image/webp',
+      cacheControl: '31536000',
+      upsert: true
+    });
+
+  if (!thumbUploadError) {
+    const { data: thumbPubData } = supabaseService.storage.from('prodotti').getPublicUrl(thumbFilename);
+    if (thumbPubData && thumbPubData.publicUrl) {
+      thumbnailUrl = thumbPubData.publicUrl;
+    }
+  } else {
+    console.warn("⚠️ Avviso upload thumbnail catalogo:", thumbUploadError.message);
+  }
+
+  // 11. Verifica di esistenza effettiva del file nello Storage
   try {
-    const { data: listData, error: listError } = await supabase.storage
+    const { data: listData, error: listError } = await supabaseService.storage
       .from('prodotti')
       .list('', { search: filename, limit: 1 });
-    
+
     const fileExists = !listError && listData && listData.some(f => f.name === filename);
     if (!fileExists) {
       const headRes = await fetch(persistentUrl, { method: 'HEAD' });
@@ -4226,7 +4414,397 @@ async function processAndPersistProductImage({ imageSource, productId = null, or
   return {
     success: true,
     publicUrl: persistentUrl,
-    filename: filename
+    thumbnailUrl: thumbnailUrl,
+    filename: filename,
+    thumbFilename: thumbFilename,
+    width: (highResMeta && highResMeta.width) || metadata.width,
+    height: (highResMeta && highResMeta.height) || metadata.height,
+    source: detectedSource
+  };
+}
+
+/**
+ * Registro persistente per gallerie multi-immagine, thumbnail catalogo e cronologia di ripristino.
+ * Funziona sia con le colonne native di public.products sia (in fallback trasparente)
+ * tramite public.settings ('product_media_registry') e file locale di sviluppo.
+ */
+const LOCAL_PRODUCT_MEDIA_FILE = path.join(__dirname, 'product_media_local.json');
+let productMediaRegistryCache = null;
+
+function buildProductMediaKeys(product) {
+  const keys = [];
+  if (product && product.id !== undefined && product.id !== null && String(product.id).trim() !== '') {
+    keys.push(`id:${String(product.id).trim()}`);
+  }
+  if (product && product.legacy_id !== undefined && product.legacy_id !== null && String(product.legacy_id).trim() !== '') {
+    keys.push(`legacy:${String(product.legacy_id).trim()}`);
+  }
+  return keys;
+}
+
+function getLocalProductMediaRegistry() {
+  try {
+    if (fs.existsSync(LOCAL_PRODUCT_MEDIA_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(LOCAL_PRODUCT_MEDIA_FILE, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed;
+      }
+    }
+  } catch (e) {}
+  return {};
+}
+
+function saveLocalProductMediaRegistry(registry) {
+  try {
+    fs.writeFileSync(LOCAL_PRODUCT_MEDIA_FILE, JSON.stringify(registry || {}, null, 2), 'utf8');
+  } catch (e) {
+    console.warn("⚠️ Avviso salvataggio registro media locale:", e.message);
+  }
+}
+
+async function getProductMediaRegistry(supabaseClientArg = null) {
+  if (productMediaRegistryCache) {
+    return productMediaRegistryCache;
+  }
+  const supabase = supabaseClientArg || getServiceRoleOnlySupabaseClient() || getSupabaseClient();
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('settings')
+        .select('value')
+        .eq('key', 'product_media_registry')
+        .maybeSingle();
+      if (!error && data && data.value && typeof data.value === 'object' && !Array.isArray(data.value)) {
+        productMediaRegistryCache = data.value;
+        return productMediaRegistryCache;
+      }
+    } catch (e) {
+      console.warn("⚠️ Lettura product_media_registry da Supabase avviso:", e.message);
+    }
+  }
+  productMediaRegistryCache = getLocalProductMediaRegistry();
+  return productMediaRegistryCache;
+}
+
+async function saveProductMediaRegistry(registry, supabaseServiceArg = null) {
+  const cleanRegistry = (registry && typeof registry === 'object' && !Array.isArray(registry)) ? registry : {};
+  productMediaRegistryCache = cleanRegistry;
+  saveLocalProductMediaRegistry(cleanRegistry);
+
+  const supabaseService = supabaseServiceArg || getServiceRoleOnlySupabaseClient();
+  if (supabaseService) {
+    try {
+      await supabaseService
+        .from('settings')
+        .upsert({
+          key: 'product_media_registry',
+          value: cleanRegistry,
+          updated_at: new Date().toISOString()
+        }, { onConflict: 'key' });
+    } catch (e) {
+      console.warn("⚠️ Salvataggio product_media_registry su Supabase avviso:", e.message);
+    }
+  }
+  return cleanRegistry;
+}
+
+function getMediaEntryForProduct(product, registry) {
+  if (!product || !registry || typeof registry !== 'object') return null;
+  const keys = buildProductMediaKeys(product);
+  for (const k of keys) {
+    if (registry[k] && typeof registry[k] === 'object') {
+      return registry[k];
+    }
+  }
+  return null;
+}
+
+async function setMediaEntryForProduct(product, entry, supabaseServiceArg = null) {
+  const registry = await getProductMediaRegistry(supabaseServiceArg);
+  const nextRegistry = { ...registry };
+  const keys = buildProductMediaKeys(product);
+  keys.forEach(k => {
+    nextRegistry[k] = entry;
+  });
+  await saveProductMediaRegistry(nextRegistry, supabaseServiceArg);
+}
+
+function normalizeStoredGalleryItems(rawItems, fallbackMainUrl = '', fallbackThumbUrl = '') {
+  const items = [];
+  const seenUrls = new Set();
+
+  if (Array.isArray(rawItems)) {
+    for (const raw of rawItems) {
+      if (!raw) continue;
+      let url = '';
+      let thumbnailUrl = '';
+      let isMain = false;
+      let source = 'manual';
+      let originalUrl = '';
+
+      if (typeof raw === 'string') {
+        url = raw.trim();
+      } else if (typeof raw === 'object') {
+        url = String(raw.url || raw.src || raw.publicUrl || '').trim();
+        thumbnailUrl = String(raw.thumbnailUrl || raw.thumbnail_url || '').trim();
+        isMain = Boolean(raw.isMain || raw.is_main);
+        source = raw.source === 'url' ? 'url' : (raw.source === 'storage' ? 'storage' : 'manual');
+        originalUrl = String(raw.originalUrl || '').trim();
+      }
+
+      if (!url) continue;
+      const baseKey = url.split('#')[0];
+      if (seenUrls.has(baseKey)) continue;
+      seenUrls.add(baseKey);
+
+      items.push({
+        url,
+        thumbnailUrl: thumbnailUrl || url,
+        isMain,
+        source,
+        ...(originalUrl ? { originalUrl } : {})
+      });
+    }
+  }
+
+  const cleanFallbackMain = String(fallbackMainUrl || '').trim();
+  if (cleanFallbackMain && !seenUrls.has(cleanFallbackMain.split('#')[0])) {
+    items.unshift({
+      url: cleanFallbackMain,
+      thumbnailUrl: String(fallbackThumbUrl || cleanFallbackMain).trim() || cleanFallbackMain,
+      isMain: true,
+      source: isSupabaseStorageProductUrl(cleanFallbackMain) ? 'storage' : 'url'
+    });
+  }
+
+  if (items.length > 0) {
+    let mainIdx = items.findIndex(item => item.isMain);
+    if (mainIdx === -1) mainIdx = 0;
+    items.forEach((item, idx) => {
+      item.isMain = idx === mainIdx;
+    });
+  }
+
+  return items;
+}
+
+async function resolveAndPersistProductImagesList({ imagesInput = [], fallbackSingleUrl = '', productId = null, allowPartialExternalFailure = true }) {
+  const rawList = [];
+  if (Array.isArray(imagesInput) && imagesInput.length > 0) {
+    imagesInput.forEach(item => rawList.push(item));
+  }
+  const cleanSingle = String(fallbackSingleUrl || '').trim();
+  if (cleanSingle && rawList.length === 0) {
+    rawList.push({ url: cleanSingle, isMain: true });
+  }
+
+  const resolved = [];
+  const warnings = [];
+  const seenBase = new Set();
+
+  for (let i = 0; i < rawList.length; i++) {
+    const raw = rawList[i];
+    if (!raw) continue;
+
+    const itemObj = typeof raw === 'string'
+      ? { url: raw.trim(), isMain: i === 0 }
+      : {
+          url: String(raw.url || raw.src || raw.imageBase64 || '').trim(),
+          thumbnailUrl: String(raw.thumbnailUrl || raw.thumbnail_url || '').trim(),
+          isMain: Boolean(raw.isMain || raw.is_main),
+          source: raw.source || null,
+          originalUrl: String(raw.originalUrl || '').trim()
+        };
+
+    const candidate = itemObj.url;
+    if (!candidate) continue;
+
+    if (candidate.startsWith('/uploads/') || candidate.startsWith('uploads/')) {
+      const err = new Error("I percorsi locali effimeri (/uploads/prodotti/) non sono ammessi. Le immagini devono risiedere su Supabase Storage.");
+      err.code = 'INVALID_IMAGE_PATH';
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const [cleanCandidate, transformSuffix] = candidate.includes('#')
+      ? [candidate.split('#')[0].trim(), '#' + candidate.split('#').slice(1).join('#')]
+      : [candidate, ''];
+
+    if (isSupabaseStorageProductUrl(cleanCandidate)) {
+      const finalUrl = cleanCandidate + transformSuffix;
+      if (!seenBase.has(cleanCandidate)) {
+        seenBase.add(cleanCandidate);
+        resolved.push({
+          url: finalUrl,
+          thumbnailUrl: (itemObj.thumbnailUrl && isSupabaseStorageProductUrl(itemObj.thumbnailUrl)) ? itemObj.thumbnailUrl : cleanCandidate,
+          isMain: itemObj.isMain,
+          source: itemObj.source || 'manual',
+          ...(itemObj.originalUrl ? { originalUrl: itemObj.originalUrl } : {})
+        });
+      }
+      continue;
+    }
+
+    const isManualSource = cleanCandidate.startsWith('data:') || itemObj.source === 'manual';
+    try {
+      const persistResult = await processAndPersistProductImage({
+        imageSource: cleanCandidate,
+        productId,
+        originalUrl: itemObj.originalUrl || (isManualSource ? '' : cleanCandidate),
+        sourceType: isManualSource ? 'manual' : 'url'
+      });
+
+      const finalUrl = persistResult.publicUrl + transformSuffix;
+      const baseUrl = persistResult.publicUrl.split('#')[0];
+      if (!seenBase.has(baseUrl)) {
+        seenBase.add(baseUrl);
+        resolved.push({
+          url: finalUrl,
+          thumbnailUrl: persistResult.thumbnailUrl || baseUrl,
+          isMain: itemObj.isMain,
+          source: isManualSource ? 'manual' : 'url',
+          ...(!isManualSource ? { originalUrl: cleanCandidate } : {})
+        });
+      }
+    } catch (imgErr) {
+      if (!isManualSource && allowPartialExternalFailure) {
+        warnings.push({
+          url: cleanCandidate,
+          code: imgErr.code || 'SUPPLIER_IMAGE_FAILED',
+          message: imgErr.message
+        });
+      } else {
+        throw imgErr;
+      }
+    }
+  }
+
+  // Se tutte le sorgenti fornite erano URL esterni e tutte sono fallite, solleva errore chiaro
+  if (resolved.length === 0 && warnings.length > 0) {
+    const firstWarn = warnings[0];
+    const err = new Error(firstWarn.message || "Impossibile scaricare l'immagine esterna.");
+    err.code = firstWarn.code || 'SUPPLIER_IMAGE_FAILED';
+    err.statusCode = 422;
+    throw err;
+  }
+
+  if (resolved.length > 0) {
+    let mainIdx = resolved.findIndex(item => item.isMain);
+    if (mainIdx === -1) mainIdx = 0;
+    resolved.forEach((item, idx) => {
+      item.isMain = idx === mainIdx;
+    });
+    // Valida URL finale principale
+    validateProductImageForDatabase(resolved[mainIdx].url.split('#')[0], { isCreation: true });
+  }
+
+  const mainItem = resolved.find(item => item.isMain) || resolved[0] || null;
+  return {
+    immagine: mainItem ? mainItem.url : '',
+    immagine_thumbnail: mainItem ? (mainItem.thumbnailUrl || mainItem.url.split('#')[0]) : '',
+    immagini: resolved,
+    warnings
+  };
+}
+
+function buildImageSnapshot(product, mediaEntry = null) {
+  const curImg = String((product && product.immagine) || '').trim();
+  const curThumb = String((mediaEntry && mediaEntry.immagine_thumbnail) || (product && product.immagine_thumbnail) || curImg.split('#')[0] || '').trim();
+  const rawGallery = (mediaEntry && Array.isArray(mediaEntry.immagini) && mediaEntry.immagini.length > 0)
+    ? mediaEntry.immagini
+    : (product && Array.isArray(product.immagini) && product.immagini.length > 0 ? product.immagini : []);
+  const gallery = normalizeStoredGalleryItems(rawGallery, curImg, curThumb);
+  return {
+    immagine: curImg,
+    immagine_thumbnail: curThumb,
+    immagini: gallery
+  };
+}
+
+function appendHistorySnapshot(existingHistory, snapshot) {
+  const list = Array.isArray(existingHistory) ? [...existingHistory] : [];
+  if (!snapshot || (!snapshot.immagine && (!snapshot.immagini || snapshot.immagini.length === 0))) {
+    return list.slice(0, 10);
+  }
+  const latest = list[0];
+  const sameAsLatest = latest &&
+    latest.immagine === snapshot.immagine &&
+    JSON.stringify(latest.immagini || []) === JSON.stringify(snapshot.immagini || []);
+  if (!sameAsLatest) {
+    list.unshift({
+      savedAt: new Date().toISOString(),
+      immagine: snapshot.immagine,
+      immagine_thumbnail: snapshot.immagine_thumbnail || snapshot.immagine.split('#')[0],
+      immagini: snapshot.immagini || []
+    });
+  }
+  return list.slice(0, 10);
+}
+
+async function persistProductMediaResilient({ supabaseService, productRow, matchCol, matchVal, baseUpdatePayload = {}, mediaPayload }) {
+  const { immagine, immagine_thumbnail, immagini, immagine_history } = mediaPayload;
+  const fullUpdate = {
+    ...baseUpdatePayload,
+    immagine,
+    immagine_thumbnail: immagine_thumbnail || null,
+    immagini: Array.isArray(immagini) ? immagini : [],
+    immagine_history: Array.isArray(immagine_history) ? immagine_history : []
+  };
+
+  let updatedRow = null;
+  if (supabaseService) {
+    const { data, error } = await supabaseService
+      .from('products')
+      .update(fullUpdate)
+      .eq(matchCol, matchVal)
+      .select();
+
+    if (!error) {
+      updatedRow = data && data[0] ? data[0] : { ...productRow, ...fullUpdate };
+    } else {
+      const msg = String(error.message || '').toLowerCase();
+      const missingMediaColumn =
+        error.code === 'PGRST204' ||
+        msg.includes('immagini') ||
+        msg.includes('immagine_thumbnail') ||
+        msg.includes('immagine_history') ||
+        msg.includes('column');
+      if (!missingMediaColumn) {
+        throw error;
+      }
+      const fallbackUpdate = { ...baseUpdatePayload, immagine };
+      const { data: fbData, error: fbErr } = await supabaseService
+        .from('products')
+        .update(fallbackUpdate)
+        .eq(matchCol, matchVal)
+        .select();
+      if (fbErr) throw fbErr;
+      updatedRow = fbData && fbData[0] ? fbData[0] : { ...productRow, ...fallbackUpdate };
+    }
+
+    await setMediaEntryForProduct(updatedRow || productRow, {
+      immagine,
+      immagine_thumbnail: immagine_thumbnail || null,
+      immagini: Array.isArray(immagini) ? immagini : [],
+      immagine_history: Array.isArray(immagine_history) ? immagine_history : []
+    }, supabaseService);
+  } else {
+    // Fallback locale di sviluppo (nessun Supabase configurato)
+    await setMediaEntryForProduct(productRow, {
+      immagine,
+      immagine_thumbnail: immagine_thumbnail || null,
+      immagini: Array.isArray(immagini) ? immagini : [],
+      immagine_history: Array.isArray(immagine_history) ? immagine_history : []
+    }, null);
+    updatedRow = { ...productRow, ...fullUpdate };
+  }
+
+  return {
+    ...(updatedRow || productRow),
+    immagine,
+    immagine_thumbnail: immagine_thumbnail || (immagine ? immagine.split('#')[0] : ''),
+    immagini: Array.isArray(immagini) ? immagini : [],
+    immagine_history: Array.isArray(immagine_history) ? immagine_history : []
   };
 }
 
@@ -4442,7 +5020,7 @@ let teamProductCountsCache = null;   // Oggetto { counts, totalClub, timestamp }
 const PRODUCTS_COUNT_CACHE_TTL_MS = 60 * 1000; // 60 secondi
 let productsCountCache = null;
 
-function buildNormalizedProductsList(data) {
+function buildNormalizedProductsList(data, mediaRegistry = null) {
   return (Array.isArray(data) ? data : []).map(p => {
     let target = p.target;
     let categoria = normalizzaCategoria(p.categoria);
@@ -4457,6 +5035,22 @@ function buildNormalizedProductsList(data) {
         target = "Adulto";
       }
     }
+
+    const mediaEntry = getMediaEntryForProduct(p, mediaRegistry);
+    const mainImg = String(p.immagine || (mediaEntry && mediaEntry.immagine) || '').trim();
+    const rawGallery = (Array.isArray(p.immagini) && p.immagini.length > 0)
+      ? p.immagini
+      : ((mediaEntry && Array.isArray(mediaEntry.immagini) && mediaEntry.immagini.length > 0) ? mediaEntry.immagini : []);
+    const thumbImg = String(
+      p.immagine_thumbnail ||
+      (mediaEntry && mediaEntry.immagine_thumbnail) ||
+      (mainImg ? mainImg.split('#')[0] : '')
+    ).trim();
+    const normalizedGallery = normalizeStoredGalleryItems(rawGallery, mainImg, thumbImg);
+    const historyArr = (Array.isArray(p.immagine_history) && p.immagine_history.length > 0)
+      ? p.immagine_history
+      : ((mediaEntry && Array.isArray(mediaEntry.immagine_history)) ? mediaEntry.immagine_history : []);
+
     return {
       id: p.id,
       legacy_id: p.legacy_id !== undefined && p.legacy_id !== null ? p.legacy_id : p.id,
@@ -4468,7 +5062,10 @@ function buildNormalizedProductsList(data) {
       stagione: p.stagione || '',
       prezzo: p.prezzo !== undefined ? Number(p.prezzo) : 23.99,
       prezzo_fornitore: p.prezzo_fornitore !== undefined && p.prezzo_fornitore !== null && p.prezzo_fornitore !== "" ? Number(p.prezzo_fornitore) : null,
-      immagine: p.immagine || '',
+      immagine: mainImg,
+      immagine_thumbnail: thumbImg,
+      immagini: normalizedGallery,
+      immagine_history_count: Array.isArray(historyArr) ? historyArr.length : 0,
       filtro_catalogo: p.filtro_catalogo || '',
       tag: p.tag || '',
       tipo: p.tipo || ''
@@ -4487,6 +5084,7 @@ function invalidateProductsCache() {
   supabaseProductsFetchClient = null;
   teamProductCountsCache = null;
   productsCountCache = null;
+  productMediaRegistryCache = null;
   invalidateLocalProductsCache();
 }
 
@@ -4525,7 +5123,8 @@ async function getProductsCatalogFromCacheOrFetch() {
       throw new Error("Nessun database configurato o trovato.");
     }
 
-    const products = buildNormalizedProductsList(data);
+    const mediaRegistry = await getProductMediaRegistry(supabase);
+    const products = buildNormalizedProductsList(data, mediaRegistry);
 
     const responseJson = { success: true, source, products };
     if (source === 'supabase' && products.length > 0 && productsCacheData && (Date.now() - productsCacheData.timestamp < PRODUCTS_CACHE_TTL_MS)) {
@@ -8015,16 +8614,16 @@ app.post('/api/settings/products/import', adminAuthMiddleware, async (req, res) 
       return res.status(400).json({ success: false, error: "I dati devono essere un array di prodotti." });
     }
 
-    const supabase = getSupabaseClient();
+    const supabaseService = getRequiredServiceRoleSupabaseClient();
 
     // Validazione rigorosa: NON auto-creare squadre mancanti dal normale import JSON
-    const { squadreValide, campionatiValidi } = await ottieniListeValidazione(supabase);
+    const { squadreValide, campionatiValidi } = await ottieniListeValidazione(supabaseService);
 
     // Recupera la lista di tutte le squadre già presenti nel database per la normalizzazione
     let squadreEsistenti = [];
-    if (supabase) {
+    if (supabaseService) {
       try {
-        const { data: dbProds, error: dbError } = await supabase.from('products').select('squadra');
+        const { data: dbProds, error: dbError } = await supabaseService.from('products').select('squadra');
         if (!dbError && dbProds) {
           squadreEsistenti = [...new Set(dbProds.map(p => p.squadra).filter(Boolean))];
         }
@@ -8042,19 +8641,18 @@ app.post('/api/settings/products/import', adminAuthMiddleware, async (req, res) 
 
     const validProducts = [];
     const erroriDettagli = [];
+    const avvisiDettagli = [];
     let countErrori = 0;
     const seenIds = new Set();
 
     for (let index = 0; index < products.length; index++) {
       const p = products[index];
       const riga = index + 1;
-      
-      // Allinea ID se mancante
+
       if (p.id === undefined && p.legacy_id !== undefined) {
         p.id = p.legacy_id;
       }
 
-      // Esegui validazione professionale
       const errori = validaDatiProdotto(p, riga, squadreValide, campionatiValidi);
 
       const pId = p.id !== undefined ? p.id : p.legacy_id;
@@ -8068,11 +8666,8 @@ app.post('/api/settings/products/import', adminAuthMiddleware, async (req, res) 
 
       if (errori.length > 0) {
         countErrori++;
-        erroriDettagli.push({
-          riga,
-          errore: errori.join(', ')
-        });
-        continue; // Salta il prodotto non valido
+        erroriDettagli.push({ riga, errore: errori.join(', ') });
+        continue;
       }
 
       let cat = p.categoria || 'Kit';
@@ -8096,64 +8691,66 @@ app.post('/api/settings/products/import', adminAuthMiddleware, async (req, res) 
         squadreEsistenti.push(squadraNorm);
       }
 
-      // Persistenza atomica immagine su Supabase Storage
-      const rawImg = (p.immagine || '').trim();
+      const rawGalleryInput = estraiTutteImmaginiFornitore(p);
+      const rawImg = estraiImmagineFornitore(p);
       let finalPersistentImg = '';
+      let finalThumbImg = '';
+      let finalGallery = [];
 
-      if (rawImg) {
-        if (isSupabaseStorageProductUrl(rawImg)) {
-          finalPersistentImg = rawImg;
-        } else if (rawImg.startsWith('/uploads/') || rawImg.startsWith('uploads/')) {
+      if (rawGalleryInput.length > 0 || rawImg) {
+        try {
+          const mediaRes = await resolveAndPersistProductImagesList({
+            imagesInput: rawGalleryInput,
+            fallbackSingleUrl: rawImg,
+            allowPartialExternalFailure: true
+          });
+          finalPersistentImg = mediaRes.immagine;
+          finalThumbImg = mediaRes.immagine_thumbnail;
+          finalGallery = mediaRes.immagini;
+          if (mediaRes.warnings && mediaRes.warnings.length > 0) {
+            mediaRes.warnings.forEach(w => {
+              avvisiDettagli.push({ riga, squadra: p.squadra, url: w.url, avviso: w.message });
+            });
+          }
+        } catch (imgErr) {
+          console.error(`❌ Errore persistenza immagine per riga ${riga}:`, imgErr.message);
           countErrori++;
           erroriDettagli.push({
             riga,
-            errore: "Percorsi locali effimeri (/uploads/) non ammessi per l'immagine. Le immagini devono risiedere su Supabase Storage."
+            squadra: p.squadra,
+            versione: p.versione,
+            errore: `Immagine non salvabile su Supabase Storage: ${imgErr.message}`
           });
           continue;
-        } else {
-          try {
-            const persistResult = await processAndPersistProductImage({
-              imageSource: rawImg,
-              originalUrl: rawImg
-            });
-            finalPersistentImg = persistResult.publicUrl;
-          } catch (imgErr) {
-            console.error(`❌ Errore persistenza immagine per riga ${riga}:`, imgErr.message);
-            countErrori++;
-            erroriDettagli.push({
-              riga,
-              squadra: p.squadra,
-              versione: p.versione,
-              errore: `Immagine non salvabile su Supabase Storage: ${imgErr.message}. Prodotto saltato per evitare record con immagine corrotta o effimera.`
-            });
-            continue;
-          }
         }
       }
 
-      // Validazione di sicurezza prima del salvataggio nel database
       try {
         validateProductImageForDatabase(finalPersistentImg, { isCreation: true });
       } catch (valErr) {
         countErrori++;
-        erroriDettagli.push({
-          riga,
-          squadra: p.squadra,
-          errore: valErr.message
-        });
+        erroriDettagli.push({ riga, squadra: p.squadra, errore: valErr.message });
         continue;
       }
 
       validProducts.push({
-        squadra: squadraNorm,
-        categoria: cat,
-        target: tgt,
-        stagione: p.stagione || '2024/2025',
-        versione: p.versione || 'Home',
-        prezzo: parseFloat(p.prezzo),
-        prezzo_fornitore: parseFloat(p.prezzo_fornitore || p.prezzoFornitore || 0),
-        immagine: finalPersistentImg,
-        legacy_id: pId ? Number(pId) : null
+        baseRow: {
+          squadra: squadraNorm,
+          categoria: cat,
+          target: tgt,
+          stagione: p.stagione || '2024/2025',
+          versione: p.versione || 'Home',
+          prezzo: parseFloat(p.prezzo),
+          prezzo_fornitore: parseFloat(p.prezzo_fornitore || p.prezzoFornitore || 0),
+          immagine: finalPersistentImg,
+          legacy_id: pId ? Number(pId) : null
+        },
+        mediaMeta: {
+          immagine: finalPersistentImg,
+          immagine_thumbnail: finalThumbImg || (finalPersistentImg ? finalPersistentImg.split('#')[0] : ''),
+          immagini: finalGallery,
+          immagine_history: []
+        }
       });
     }
 
@@ -8168,19 +8765,27 @@ app.post('/api/settings/products/import', adminAuthMiddleware, async (req, res) 
         aggiornati: 0,
         duplicati: 0,
         errori: countErrori,
-        errori_dettagli: erroriDettagli
+        errori_dettagli: erroriDettagli,
+        avvisi_dettagli: avvisiDettagli
       });
     }
 
-    if (!supabase) {
+    if (!supabaseService) {
       if (fs.existsSync(LOCAL_PRODUCTS_FILE)) {
         let localProds = JSON.parse(fs.readFileSync(LOCAL_PRODUCTS_FILE, 'utf8'));
         const startId = localProds.length > 0 ? Math.max(...localProds.map(p => parseInt(p.id || p.legacy_id || 0))) + 1 : 1;
-        const mapped = validProducts.map((p, i) => ({
-          id: p.legacy_id || (startId + i),
-          legacy_id: p.legacy_id || (startId + i),
-          ...p
-        }));
+        const mapped = [];
+        for (let i = 0; i < validProducts.length; i++) {
+          const item = validProducts[i];
+          const prodObj = {
+            id: item.baseRow.legacy_id || (startId + i),
+            legacy_id: item.baseRow.legacy_id || (startId + i),
+            ...item.baseRow,
+            ...item.mediaMeta
+          };
+          mapped.push(prodObj);
+          await setMediaEntryForProduct(prodObj, item.mediaMeta, null);
+        }
         localProds = [...localProds, ...mapped];
         fs.writeFileSync(LOCAL_PRODUCTS_FILE, JSON.stringify(localProds, null, 2), 'utf8');
         invalidateProductsCache();
@@ -8193,52 +8798,118 @@ app.post('/api/settings/products/import', adminAuthMiddleware, async (req, res) 
           duplicati: 0,
           errori: countErrori,
           errori_dettagli: erroriDettagli,
+          avvisi_dettagli: avvisiDettagli,
           message: `Importati ${mapped.length} prodotti nel file locale.`
         });
       }
       throw new Error("Supabase non è configurato.");
     }
 
-    const { data, error } = await supabase
+    const fullInsertRows = validProducts.map(item => ({
+      ...item.baseRow,
+      immagine_thumbnail: item.mediaMeta.immagine_thumbnail || null,
+      immagini: item.mediaMeta.immagini || [],
+      immagine_history: []
+    }));
+
+    let insertedRows = null;
+    const { data, error } = await supabaseService
       .from('products')
-      .insert(validProducts)
+      .insert(fullInsertRows)
       .select();
 
-    if (error) throw error;
+    if (!error) {
+      insertedRows = data || [];
+    } else {
+      const msg = String(error.message || '').toLowerCase();
+      const missingMediaColumn = error.code === 'PGRST204' || msg.includes('immagini') || msg.includes('immagine_thumbnail') || msg.includes('immagine_history') || msg.includes('column');
+      if (!missingMediaColumn) throw error;
+      const baseRows = validProducts.map(item => item.baseRow);
+      const { data: fbData, error: fbErr } = await supabaseService.from('products').insert(baseRows).select();
+      if (fbErr) throw fbErr;
+      insertedRows = fbData || [];
+    }
+
+    for (let i = 0; i < insertedRows.length; i++) {
+      const row = insertedRows[i];
+      const meta = validProducts[i] ? validProducts[i].mediaMeta : null;
+      if (row && meta) {
+        await setMediaEntryForProduct(row, meta, supabaseService);
+      }
+    }
 
     invalidateProductsCache();
     return res.json({
       success: true,
-      count: data ? data.length : 0,
+      count: insertedRows.length,
       analizzati: products.length,
-      importati: data ? data.length : 0,
+      importati: insertedRows.length,
       aggiornati: 0,
       duplicati: 0,
       errori: countErrori,
-      errori_dettagli: erroriDettagli
+      errori_dettagli: erroriDettagli,
+      avvisi_dettagli: avvisiDettagli
     });
   } catch (err) {
     console.error("⚠️ Errore importazione prodotti:", err.message);
-    return res.status(500).json({ success: false, error: err.message });
+    return res.status(err.statusCode || 500).json({ success: false, code: err.code, error: err.message });
   }
 });
 
-function estraiImmagineFornitore(p, existingImg = '') {
-  let img = '';
-  // Selezioniamo in base alla priorità: p.image -> p.product_image -> p.immagine (senza usare product_link)
-  if (p.image !== undefined && p.image !== null && String(p.image).trim() !== '' && String(p.image).trim() !== 'undefined' && String(p.image).trim() !== 'null') {
-    img = String(p.image).trim();
-  } else if (p.product_image !== undefined && p.product_image !== null && String(p.product_image).trim() !== '' && String(p.product_image).trim() !== 'undefined' && String(p.product_image).trim() !== 'null') {
-    img = String(p.product_image).trim();
-  } else if (p.immagine !== undefined && p.immagine !== null && String(p.immagine).trim() !== '' && String(p.immagine).trim() !== 'undefined' && String(p.immagine).trim() !== 'null') {
-    if (Array.isArray(p.immagine)) {
-      img = p.immagine.length > 0 ? String(p.immagine[0]).trim() : '';
-    } else {
-      img = String(p.immagine).trim();
-    }
+function estraiTutteImmaginiFornitore(p) {
+  const result = [];
+  const seen = new Set();
+
+  const pushItem = (rawUrl, extra = {}) => {
+    const clean = String(rawUrl || '').trim();
+    if (!clean || clean === 'undefined' || clean === 'null') return;
+    const baseKey = clean.split('#')[0];
+    if (seen.has(baseKey)) return;
+    seen.add(baseKey);
+    result.push({
+      url: clean,
+      thumbnailUrl: extra.thumbnailUrl ? String(extra.thumbnailUrl).trim() : '',
+      isMain: Boolean(extra.isMain),
+      source: extra.source || (clean.startsWith('data:') ? 'manual' : (isSupabaseStorageProductUrl(clean) ? 'storage' : 'url')),
+      ...(extra.originalUrl ? { originalUrl: String(extra.originalUrl).trim() } : {})
+    });
+  };
+
+  if (p && Array.isArray(p.immagini)) {
+    p.immagini.forEach(item => {
+      if (!item) return;
+      if (typeof item === 'string') {
+        pushItem(item);
+      } else if (typeof item === 'object') {
+        pushItem(item.url || item.src || item.imageBase64 || item.publicUrl, item);
+      }
+    });
   }
 
-  // Protezione contro sovrascrittura di immagine vuota se esiste già una valida nel DB/locale
+  if (p) {
+    ['image', 'product_image', 'immagine'].forEach(field => {
+      const val = p[field];
+      if (val === undefined || val === null) return;
+      if (Array.isArray(val)) {
+        val.forEach(v => pushItem(typeof v === 'object' ? (v && (v.url || v.src)) : v));
+      } else {
+        pushItem(val);
+      }
+    });
+  }
+
+  if (result.length > 0 && !result.some(item => item.isMain)) {
+    result[0].isMain = true;
+  }
+
+  return result;
+}
+
+function estraiImmagineFornitore(p, existingImg = '') {
+  const allImgs = estraiTutteImmaginiFornitore(p || {});
+  const mainItem = allImgs.find(item => item.isMain) || allImgs[0];
+  const img = mainItem ? mainItem.url : '';
+
   if ((!img || img === '') && existingImg) {
     return existingImg;
   }
@@ -8311,10 +8982,10 @@ app.post('/api/settings/products/import_batch', adminAuthMiddleware, async (req,
       return res.status(400).json({ success: false, error: "I dati devono essere un array di prodotti." });
     }
 
-    const supabase = getSupabaseClient();
+    const supabaseService = getRequiredServiceRoleSupabaseClient();
 
     // Validazione rigorosa: NON auto-creare squadre mancanti dal normale import JSON
-    const { squadreValide, campionatiValidi } = await ottieniListeValidazione(supabase);
+    const { squadreValide, campionatiValidi } = await ottieniListeValidazione(supabaseService);
 
     let countImportati = 0;
     let countAggiornati = 0;
@@ -8322,12 +8993,12 @@ app.post('/api/settings/products/import_batch', adminAuthMiddleware, async (req,
     const duplicatiDettagli = [];
     let countErrori = 0;
     const erroriDettagli = [];
+    const avvisiDettagli = [];
 
-    // Recupera la lista di tutte le squadre già presenti nel database per la normalizzazione
     let squadreEsistenti = [];
-    if (supabase) {
+    if (supabaseService) {
       try {
-        const { data: dbProds, error: dbError } = await supabase.from('products').select('squadra');
+        const { data: dbProds, error: dbError } = await supabaseService.from('products').select('squadra');
         if (!dbError && dbProds) {
           squadreEsistenti = [...new Set(dbProds.map(item => item.squadra).filter(Boolean))];
         }
@@ -8343,14 +9014,11 @@ app.post('/api/settings/products/import_batch', adminAuthMiddleware, async (req,
       }
     }
 
-    // 1. Validazione di ciascun prodotto prima dell'importazione
     const validBatchProducts = [];
     const seenIds = new Set();
 
     products.forEach((p, index) => {
       const riga = index + 1;
-
-      // Allinea ID se mancante
       if (p.id === undefined && p.legacy_id !== undefined) {
         p.id = p.legacy_id;
       }
@@ -8368,12 +9036,9 @@ app.post('/api/settings/products/import_batch', adminAuthMiddleware, async (req,
 
       if (errori.length > 0) {
         countErrori++;
-        erroriDettagli.push({
-          riga,
-          errore: errori.join(', ')
-        });
+        erroriDettagli.push({ riga, errore: errori.join(', ') });
       } else {
-        validBatchProducts.push(p);
+        validBatchProducts.push({ ...p, __riga: p.__riga || riga });
       }
     });
 
@@ -8387,14 +9052,15 @@ app.post('/api/settings/products/import_batch', adminAuthMiddleware, async (req,
         aggiornati: 0,
         duplicati: 0,
         errori: countErrori,
-        errori_dettagli: erroriDettagli
+        errori_dettagli: erroriDettagli,
+        avvisi_dettagli: avvisiDettagli
       });
     }
 
-    if (!supabase) {
+    if (!supabaseService) {
       if (fs.existsSync(LOCAL_PRODUCTS_FILE)) {
         let localProds = JSON.parse(fs.readFileSync(LOCAL_PRODUCTS_FILE, 'utf8'));
-        
+
         for (const p of validBatchProducts) {
           const rawSquadra = p.squadra || 'Sconosciuta';
           const squadraNorm = normalizzaNomeSquadra(rawSquadra, squadreEsistenti);
@@ -8422,42 +9088,37 @@ app.post('/api/settings/products/import_batch', adminAuthMiddleware, async (req,
               immagine: pImgUrl,
               motivo: "Prodotto già presente (URL Immagine duplicato)"
             });
-
-            // Duplicato segnalato: NON viene aggiornato e NON viene modificato il prodotto esistente
             countDuplicati++;
           } else {
+            const rawGalleryInput = estraiTutteImmaginiFornitore(p);
             const rawSupplierImg = estraiImmagineFornitore(p);
             let finalPersistentImg = "";
+            let finalThumbImg = "";
+            let finalGallery = [];
 
-            if (rawSupplierImg) {
-              if (isSupabaseStorageProductUrl(rawSupplierImg)) {
-                finalPersistentImg = rawSupplierImg;
-              } else if (rawSupplierImg.startsWith('/uploads/') || rawSupplierImg.startsWith('uploads/')) {
+            if (rawGalleryInput.length > 0 || rawSupplierImg) {
+              try {
+                const mediaRes = await resolveAndPersistProductImagesList({
+                  imagesInput: rawGalleryInput,
+                  fallbackSingleUrl: rawSupplierImg,
+                  allowPartialExternalFailure: true
+                });
+                finalPersistentImg = mediaRes.immagine;
+                finalThumbImg = mediaRes.immagine_thumbnail;
+                finalGallery = mediaRes.immagini;
+                if (mediaRes.warnings && mediaRes.warnings.length > 0) {
+                  mediaRes.warnings.forEach(w => avvisiDettagli.push({ riga: p.__riga, squadra: p.squadra, url: w.url, avviso: w.message }));
+                }
+              } catch (imgErr) {
+                console.error(`❌ Errore persistenza immagine per ${p.squadra}:`, imgErr.message);
                 countErrori++;
                 erroriDettagli.push({
                   riga: p.__riga || (countImportati + countDuplicati + countErrori + 1),
                   squadra: p.squadra,
-                  errore: "Percorsi locali effimeri (/uploads/) non ammessi per l'immagine. Le immagini devono risiedere su Supabase Storage."
+                  versione: p.versione || p.nome_finale,
+                  errore: `Immagine non salvabile su Supabase Storage: ${imgErr.message}. Prodotto saltato per evitare record con immagine corrotta o effimera.`
                 });
                 continue;
-              } else {
-                try {
-                  const persistResult = await processAndPersistProductImage({
-                    imageSource: rawSupplierImg,
-                    originalUrl: rawSupplierImg
-                  });
-                  finalPersistentImg = persistResult.publicUrl;
-                } catch (imgErr) {
-                  console.error(`❌ Errore persistenza immagine per ${p.squadra}:`, imgErr.message);
-                  countErrori++;
-                  erroriDettagli.push({
-                    riga: p.__riga || (countImportati + countDuplicati + countErrori + 1),
-                    squadra: p.squadra,
-                    versione: p.versione || p.nome_finale,
-                    errore: `Immagine non salvabile su Supabase Storage: ${imgErr.message}. Prodotto saltato per evitare record con immagine corrotta o effimera.`
-                  });
-                  continue;
-                }
               }
             }
 
@@ -8475,7 +9136,15 @@ app.post('/api/settings/products/import_batch', adminAuthMiddleware, async (req,
 
             const finalCat = normalizzaCategoria(p.categoria || 'Kit');
             const finalStagione = normalizzaSeason(p.stagione || '2024/2025');
+            const nextLegacyId =
+              localProds.length > 0
+                ? Math.max(...localProds.map(item => parseInt(item.id || item.legacy_id || 0))) + 1
+                : 1;
+            const assignedId = p.id || nextLegacyId;
+
             const payload = {
+              id: assignedId,
+              legacy_id: assignedId,
               squadra: (squadraNorm || 'Sconosciuta').trim(),
               categoria: finalCat,
               filtro_catalogo: (finalCat === 'Portiere' || p.filtro_catalogo === 'Portiere') ? 'Portiere' : (p.filtro_catalogo || ''),
@@ -8484,44 +9153,41 @@ app.post('/api/settings/products/import_batch', adminAuthMiddleware, async (req,
               versione: (p.nome_finale || p.versione ? (p.nome_finale || p.versione).trim() : 'Home'),
               prezzo: parseFloat(p.prezzo),
               prezzo_fornitore: p.prezzo_fornitore !== null && p.prezzo_fornitore !== undefined ? parseFloat(p.prezzo_fornitore) : null,
-              immagine: finalPersistentImg
+              immagine: finalPersistentImg,
+              immagine_thumbnail: finalThumbImg || (finalPersistentImg ? finalPersistentImg.split('#')[0] : ''),
+              immagini: finalGallery
             };
 
-            const nextLegacyId =
-              localProds.length > 0
-                ? Math.max(...localProds.map(item => parseInt(item.id || item.legacy_id || 0))) + 1
-                : 1;
-
-            localProds.push({
-              id: p.id || nextLegacyId,
-              legacy_id: p.id || nextLegacyId,
-              ...payload
-            });
+            localProds.push(payload);
+            await setMediaEntryForProduct(payload, {
+              immagine: finalPersistentImg,
+              immagine_thumbnail: payload.immagine_thumbnail,
+              immagini: finalGallery,
+              immagine_history: []
+            }, null);
 
             countImportati++;
           }
         }
-        
+
         fs.writeFileSync(LOCAL_PRODUCTS_FILE, JSON.stringify(localProds, null, 2), 'utf8');
+        invalidateProductsCache();
         return res.json({
           success: true,
           analizzati: products.length,
           importati: countImportati,
           aggiornati: countAggiornati,
           duplicati: countDuplicati,
+          duplicati_dettagli: duplicatiDettagli,
           errori: countErrori,
-          errori_dettagli: erroriDettagli
+          errori_dettagli: erroriDettagli,
+          avvisi_dettagli: avvisiDettagli
         });
       }
       throw new Error("Supabase non è configurato.");
     }
 
-    let dbProducts = [];
-    try {
-      dbProducts = await getAllProductsFromSupabase(supabase);
-    } catch (fetchError) {
-      throw fetchError;
-    }
+    let dbProducts = await getAllProductsFromSupabase(supabaseService);
 
     for (const p of validBatchProducts) {
       const rawSquadra = p.squadra || 'Sconosciuta';
@@ -8547,47 +9213,40 @@ app.post('/api/settings/products/import_batch', adminAuthMiddleware, async (req,
           immagine: pImgUrl,
           motivo: "Prodotto già presente (URL Immagine duplicato)"
         });
-
-        // Duplicato segnalato: NON viene aggiornato e NON viene modificato il prodotto esistente
         countDuplicati++;
       } else {
+        const rawGalleryInput = estraiTutteImmaginiFornitore(p);
         const rawSupplierImg = estraiImmagineFornitore(p);
         let finalPersistentImg = "";
+        let finalThumbImg = "";
+        let finalGallery = [];
 
-        if (rawSupplierImg) {
-          if (isSupabaseStorageProductUrl(rawSupplierImg)) {
-            finalPersistentImg = rawSupplierImg;
-          } else if (rawSupplierImg.startsWith('/uploads/') || rawSupplierImg.startsWith('uploads/')) {
+        if (rawGalleryInput.length > 0 || rawSupplierImg) {
+          try {
+            const mediaRes = await resolveAndPersistProductImagesList({
+              imagesInput: rawGalleryInput,
+              fallbackSingleUrl: rawSupplierImg,
+              allowPartialExternalFailure: true
+            });
+            finalPersistentImg = mediaRes.immagine;
+            finalThumbImg = mediaRes.immagine_thumbnail;
+            finalGallery = mediaRes.immagini;
+            if (mediaRes.warnings && mediaRes.warnings.length > 0) {
+              mediaRes.warnings.forEach(w => avvisiDettagli.push({ riga: p.__riga, squadra: p.squadra, url: w.url, avviso: w.message }));
+            }
+          } catch (imgErr) {
+            console.error(`❌ Errore persistenza immagine fornitore per ${p.squadra} (${p.versione || p.nome_finale}):`, imgErr.message);
             countErrori++;
             erroriDettagli.push({
               riga: p.__riga || (countImportati + countDuplicati + countErrori + 1),
               squadra: p.squadra,
               versione: p.versione || p.nome_finale,
-              errore: "Percorsi locali effimeri (/uploads/) non ammessi per l'immagine. Le immagini devono risiedere su Supabase Storage."
+              errore: `Immagine non salvabile su Supabase Storage: ${imgErr.message}. Prodotto saltato per evitare record con immagine corrotta o effimera.`
             });
             continue;
-          } else {
-            try {
-              const persistResult = await processAndPersistProductImage({
-                imageSource: rawSupplierImg,
-                originalUrl: rawSupplierImg
-              });
-              finalPersistentImg = persistResult.publicUrl;
-            } catch (imgErr) {
-              console.error(`❌ Errore persistenza immagine fornitore per ${p.squadra} (${p.versione || p.nome_finale}):`, imgErr.message);
-              countErrori++;
-              erroriDettagli.push({
-                riga: p.__riga || (countImportati + countDuplicati + countErrori + 1),
-                squadra: p.squadra,
-                versione: p.versione || p.nome_finale,
-                errore: `Immagine non salvabile su Supabase Storage: ${imgErr.message}. Prodotto saltato per evitare record con immagine corrotta o effimera.`
-              });
-              continue; // Salta l'inserimento: nessun prodotto con immagine corrotta entra nel DB!
-            }
           }
         }
 
-        // Verifica di sicurezza prima del salvataggio nel DB
         try {
           validateProductImageForDatabase(finalPersistentImg, { isCreation: true });
         } catch (valErr) {
@@ -8602,7 +9261,8 @@ app.post('/api/settings/products/import_batch', adminAuthMiddleware, async (req,
 
         const finalCat = normalizzaCategoria(p.categoria || 'Kit');
         const finalStagione = normalizzaSeason(p.stagione || '2024/2025');
-        const payload = {
+        const nextLegacyId = dbProducts.length > 0 ? Math.max(...dbProducts.map(item => parseInt(item.legacy_id || 0))) + 1 : 1;
+        const basePayload = {
           squadra: (squadraNorm || 'Sconosciuta').trim(),
           categoria: finalCat,
           filtro_catalogo: (finalCat === 'Portiere' || p.filtro_catalogo === 'Portiere') ? 'Portiere' : (p.filtro_catalogo || ''),
@@ -8611,22 +9271,51 @@ app.post('/api/settings/products/import_batch', adminAuthMiddleware, async (req,
           versione: (p.nome_finale || p.versione ? (p.nome_finale || p.versione).trim() : 'Home'),
           prezzo: parseFloat(p.prezzo),
           prezzo_fornitore: p.prezzo_fornitore !== null && p.prezzo_fornitore !== undefined ? parseFloat(p.prezzo_fornitore) : null,
-          immagine: finalPersistentImg
+          immagine: finalPersistentImg,
+          legacy_id: p.id || nextLegacyId
         };
 
-        const nextLegacyId = dbProducts.length > countImportati ? Math.max(...dbProducts.map(item => parseInt(item.legacy_id || 0))) + 1 + countImportati : 1 + countImportati;
-        payload.legacy_id = p.id || nextLegacyId;
+        const fullPayload = {
+          ...basePayload,
+          immagine_thumbnail: finalThumbImg || (finalPersistentImg ? finalPersistentImg.split('#')[0] : ''),
+          immagini: finalGallery,
+          immagine_history: []
+        };
 
-        const { error: insertError } = await supabase
+        let insertedRow = null;
+        let { data: insertData, error: insertError } = await supabaseService
           .from('products')
-          .insert([payload]);
+          .insert([fullPayload])
+          .select();
+
+        if (insertError) {
+          const msg = String(insertError.message || '').toLowerCase();
+          const missingMediaColumn = insertError.code === 'PGRST204' || msg.includes('immagini') || msg.includes('immagine_thumbnail') || msg.includes('immagine_history') || msg.includes('column');
+          if (missingMediaColumn) {
+            const fbRes = await supabaseService.from('products').insert([basePayload]).select();
+            insertData = fbRes.data;
+            insertError = fbRes.error;
+          }
+        }
 
         if (insertError) {
           console.error("Errore inserimento prodotto:", insertError);
           countErrori++;
+          erroriDettagli.push({
+            riga: p.__riga || (countImportati + countDuplicati + countErrori + 1),
+            squadra: p.squadra,
+            errore: insertError.message
+          });
         } else {
+          insertedRow = (insertData && insertData[0]) ? insertData[0] : { id: basePayload.legacy_id, ...basePayload };
+          await setMediaEntryForProduct(insertedRow, {
+            immagine: finalPersistentImg,
+            immagine_thumbnail: fullPayload.immagine_thumbnail,
+            immagini: finalGallery,
+            immagine_history: []
+          }, supabaseService);
           countImportati++;
-          dbProducts.push({ id: payload.legacy_id, ...payload });
+          dbProducts.push(insertedRow);
         }
       }
     }
@@ -8641,12 +9330,13 @@ app.post('/api/settings/products/import_batch', adminAuthMiddleware, async (req,
       duplicati: countDuplicati,
       duplicati_dettagli: duplicatiDettagli,
       errori: countErrori,
-      errori_dettagli: erroriDettagli
+      errori_dettagli: erroriDettagli,
+      avvisi_dettagli: avvisiDettagli
     });
 
   } catch (err) {
     console.error("⚠️ Errore batch importazione prodotti:", err.message);
-    return res.status(500).json({ success: false, error: err.message });
+    return res.status(err.statusCode || 500).json({ success: false, code: err.code, error: err.message });
   }
 });
 
@@ -8700,18 +9390,15 @@ app.get('/api/connections/status', async (req, res) => {
 app.get('/api/products', async (req, res) => {
   try {
     const now = Date.now();
-    // 1. Serviamo dalla RAM cache se ancora valida (< 5 minuti)
     if (productsCacheData && (now - productsCacheData.timestamp < PRODUCTS_CACHE_TTL_MS)) {
       return res.json(productsCacheData.responseJson);
     }
 
-    // 2. Se è già in corso un caricamento da Supabase, attendiamo quella promessa per dedup richieste contemporanee
     if (productsFetchPromise) {
       const responseJson = await productsFetchPromise;
       return res.json(responseJson);
     }
 
-    // 3. Altrimenti avviamo la fetch da Supabase o dal file di fallback locale
     productsFetchPromise = (async () => {
       const supabase = getSupabaseClient();
       let data = [];
@@ -8740,47 +9427,11 @@ app.get('/api/products', async (req, res) => {
         throw new Error("Nessun database configurato o trovato.");
       }
 
-      // Ordina i prodotti per legacy_id crescente per consistenza con il pannello
-      const products = data.map(p => {
-        let target = p.target;
-        let categoria = normalizzaCategoria(p.categoria);
-        
-        // If category is "Kit" and the original category or target implies "Bambino"
-        if (categoria === "Kit" && (p.categoria === "Kit Bambino" || target === "Bambino")) {
-          target = "Bambino";
-        }
-        
-        if (!target) {
-          // Compatibility: check if it's Kids
-          const textToCheck = `${p.squadra || ''} ${p.versione || ''} ${p.categoria || ''}`.toLowerCase();
-          if (textToCheck.includes('kids') || textToCheck.includes('bambino') || textToCheck.includes('child') || textToCheck.includes('youth')) {
-            target = "Bambino";
-          } else {
-            target = "Adulto";
-          }
-        }
-        
-        return {
-          id: p.id,
-          legacy_id: p.legacy_id !== undefined && p.legacy_id !== null ? p.legacy_id : p.id,
-          created_at: p.created_at || p.created_time || p.data_inserimento || null,
-          squadra: p.squadra || '',
-          categoria: categoria,
-          target: target,
-          versione: p.versione || '',
-          stagione: p.stagione || '',
-          prezzo: p.prezzo !== undefined ? Number(p.prezzo) : 23.99,
-          prezzo_fornitore: p.prezzo_fornitore !== undefined && p.prezzo_fornitore !== null && p.prezzo_fornitore !== "" ? Number(p.prezzo_fornitore) : null,
-          immagine: p.immagine || '',
-          filtro_catalogo: p.filtro_catalogo || '',
-          tag: p.tag || '',
-          tipo: p.tipo || ''
-        };
-      });
+      const mediaRegistry = await getProductMediaRegistry(supabase);
+      const products = buildNormalizedProductsList(data, mediaRegistry);
 
       const responseJson = { success: true, source, products };
-      
-      // Salviamo in memoria cache RAM lato server
+
       productsCacheData = {
         responseJson,
         timestamp: Date.now()
@@ -8806,72 +9457,117 @@ app.get('/api/products', async (req, res) => {
   }
 });
 
-// POST /api/products - Crea un prodotto direttamente su Supabase (protetto admin)
+// Helper lookup prodotto singolo (Supabase service_role o locale)
+async function findProductRecordForAdmin(id, supabaseService) {
+  const strId = String(id || '').trim();
+  const isNum = !isNaN(Number(strId)) && strId !== '' && !strId.includes('-');
+
+  if (supabaseService) {
+    // 1. Prova sempre per id esatto
+    const { data: byId, error: errId } = await supabaseService
+      .from('products')
+      .select('*')
+      .eq('id', isNum ? Number(strId) : strId)
+      .maybeSingle();
+    if (!errId && byId) return { product: byId, matchCol: 'id', matchVal: byId.id, source: 'supabase' };
+
+    // 2. Fallback per legacy_id se numerico
+    if (isNum) {
+      const { data: byLegacy, error: errLegacy } = await supabaseService
+        .from('products')
+        .select('*')
+        .eq('legacy_id', Number(strId))
+        .maybeSingle();
+      if (!errLegacy && byLegacy) return { product: byLegacy, matchCol: 'id', matchVal: byLegacy.id, source: 'supabase' };
+    }
+    return null;
+  }
+
+  if (fs.existsSync(LOCAL_PRODUCTS_FILE)) {
+    const localProds = JSON.parse(fs.readFileSync(LOCAL_PRODUCTS_FILE, 'utf8'));
+    const idx = localProds.findIndex(p => String(p.id) === strId || String(p.legacy_id) === strId);
+    if (idx !== -1) {
+      return { product: localProds[idx], localIdx: idx, localProds, matchCol: 'id', matchVal: localProds[idx].id, source: 'local' };
+    }
+  }
+  return null;
+}
+
+// POST /api/products - Crea un prodotto (esclusivamente via service_role su Supabase Storage/DB, con fallback locale dev)
 app.post('/api/products', adminAuthMiddleware, async (req, res) => {
   try {
-    const { squadra, categoria, target, versione, stagione, prezzo, immagine, image_url, prezzo_fornitore } = req.body;
+    const {
+      squadra, categoria, target, versione, stagione, prezzo,
+      immagine, image_url, immagini, prezzo_fornitore, tipo, filtro_catalogo, preserveExactFields
+    } = req.body || {};
+
     if (!squadra || !categoria || !versione || !stagione) {
       return res.status(400).json({ success: false, error: "Campi obbligatori mancanti: squadra, categoria, versione, stagione" });
     }
 
-    const supabase = getSupabaseClient();
-    if (!supabase) {
+    const supabaseService = getRequiredServiceRoleSupabaseClient();
+
+    let existingTeamNames = [];
+    let existingSeasons = [];
+    let newLegacyId = 1;
+
+    if (supabaseService) {
+      const { data: dbTeams } = await supabaseService.from('teams').select('name');
+      existingTeamNames = dbTeams ? dbTeams.map(t => t.name) : [];
+
+      const { data: dbProds } = await supabaseService.from('products').select('stagione');
+      existingSeasons = dbProds ? [...new Set(dbProds.map(p => p.stagione).filter(Boolean))] : [];
+
+      const { data: maxProd, error: fetchError } = await supabaseService
+        .from('products')
+        .select('legacy_id')
+        .order('legacy_id', { ascending: false })
+        .limit(1);
+      if (fetchError) throw fetchError;
+      const maxLegacyId = maxProd && maxProd.length > 0 ? Number(maxProd[0].legacy_id) || 0 : 0;
+      newLegacyId = maxLegacyId + 1;
+    } else if (fs.existsSync(LOCAL_PRODUCTS_FILE)) {
+      const localProds = JSON.parse(fs.readFileSync(LOCAL_PRODUCTS_FILE, 'utf8'));
+      existingSeasons = [...new Set(localProds.map(p => p.stagione).filter(Boolean))];
+      newLegacyId = localProds.length > 0 ? Math.max(...localProds.map(p => parseInt(p.id || p.legacy_id || 0))) + 1 : 1;
+    } else {
       throw new Error("Supabase client is not configured.");
     }
 
-    // 1. Normalizzazioni e canonizzazioni per garantire l'assenza di duplicati
-    const { data: dbTeams } = await supabase.from('teams').select('name');
-    const existingTeamNames = dbTeams ? dbTeams.map(t => t.name) : [];
-    const normalizedSquadra = trovaValoreCanonicoGenerico(squadra, existingTeamNames);
-
-    const { data: dbProds } = await supabase.from('products').select('stagione');
-    const existingSeasons = dbProds ? [...new Set(dbProds.map(p => p.stagione).filter(Boolean))] : [];
-    const normalizedStagione = trovaValoreCanonicoGenerico(normalizzaSeason(stagione), existingSeasons);
-
+    const normalizedSquadra = preserveExactFields
+      ? String(squadra).trim()
+      : traduciTestoProdotto(trovaValoreCanonicoGenerico(squadra, existingTeamNames));
+    const normalizedStagione = preserveExactFields
+      ? normalizzaSeason(stagione)
+      : trovaValoreCanonicoGenerico(normalizzaSeason(stagione), existingSeasons);
     const normalizedCategoria = normalizzaCategoria(categoria);
 
-    // Recupera l'ultimo legacy_id incrementale ordinando per legacy_id decrescente con limite 1
-    const { data: maxProd, error: fetchError } = await supabase
-      .from('products')
-      .select('legacy_id')
-      .order('legacy_id', { ascending: false })
-      .limit(1);
-    if (fetchError) throw fetchError;
+    // Risoluzione galleria multi-immagine e/o immagine singola su Supabase Storage
+    const rawSingleImmagine = (immagine || image_url || "").trim();
+    const hasImagesInput = (Array.isArray(immagini) && immagini.length > 0) || rawSingleImmagine !== "";
 
-    const maxLegacyId = maxProd && maxProd.length > 0 ? Number(maxProd[0].legacy_id) || 0 : 0;
-    const newLegacyId = maxLegacyId + 1;
-
-    // Persistenza e validazione atomica su Supabase Storage per creazioni
-    const rawImmagine = (immagine || image_url || "").trim();
     let finalImmagine = "";
+    let finalThumb = "";
+    let finalGallery = [];
+    let imageWarnings = [];
 
-    if (rawImmagine) {
-      const [cleanImg, transformSuffix] = rawImmagine.includes('#') 
-        ? [rawImmagine.split('#')[0].trim(), '#' + rawImmagine.split('#').slice(1).join('#')] 
-        : [rawImmagine, ''];
-
-      if (cleanImg.startsWith('/uploads/') || cleanImg.startsWith('uploads/')) {
-        return res.status(400).json({
-          success: false,
-          error: "I percorsi locali effimeri (/uploads/prodotti/) non sono ammessi. L'immagine deve risiedere su Supabase Storage."
+    if (hasImagesInput) {
+      try {
+        const mediaRes = await resolveAndPersistProductImagesList({
+          imagesInput: Array.isArray(immagini) ? immagini : [],
+          fallbackSingleUrl: rawSingleImmagine,
+          allowPartialExternalFailure: true
         });
-      }
-
-      if (isSupabaseStorageProductUrl(cleanImg)) {
-        finalImmagine = cleanImg + transformSuffix;
-      } else {
-        try {
-          const persistResult = await processAndPersistProductImage({
-            imageSource: cleanImg,
-            originalUrl: cleanImg
-          });
-          finalImmagine = persistResult.publicUrl + transformSuffix;
-        } catch (imgErr) {
-          return res.status(400).json({
-            success: false,
-            error: `Impossibile persistere l'immagine su Supabase Storage: ${imgErr.message}. Nessun prodotto salvato nel database.`
-          });
-        }
+        finalImmagine = mediaRes.immagine;
+        finalThumb = mediaRes.immagine_thumbnail;
+        finalGallery = mediaRes.immagini;
+        imageWarnings = mediaRes.warnings || [];
+      } catch (imgErr) {
+        return res.status(imgErr.statusCode || 400).json({
+          success: false,
+          code: imgErr.code,
+          error: `Impossibile salvare l'immagine su Supabase Storage: ${imgErr.message}. Nessun prodotto salvato nel database.`
+        });
       }
 
       try {
@@ -8881,110 +9577,188 @@ app.post('/api/products', adminAuthMiddleware, async (req, res) => {
       }
     }
 
-    const finalVersione = formattaNomenclaturaVersione(normalizedSquadra, normalizedCategoria, versione, normalizedStagione);
+    const finalVersione = preserveExactFields
+      ? String(versione).trim()
+      : traduciTestoProdotto(formattaNomenclaturaVersione(normalizedSquadra, normalizedCategoria, versione, normalizedStagione));
 
-    const payload = {
+    const resolvedFiltro = filtro_catalogo !== undefined
+      ? filtro_catalogo
+      : (normalizedCategoria === 'Portiere' ? 'Portiere' : undefined);
+
+    const basePayload = {
       legacy_id: newLegacyId,
-      squadra: traduciTestoProdotto(normalizedSquadra),
+      squadra: normalizedSquadra,
       categoria: normalizedCategoria,
-      filtro_catalogo: (normalizedCategoria === 'Portiere') ? 'Portiere' : undefined,
+      ...(resolvedFiltro !== undefined ? { filtro_catalogo: resolvedFiltro } : {}),
+      ...(tipo !== undefined ? { tipo } : {}),
       target: target || "Adulto",
-      versione: traduciTestoProdotto(finalVersione),
+      versione: finalVersione,
       stagione: normalizedStagione,
       prezzo: Number(prezzo) || 23.99,
       prezzo_fornitore: prezzo_fornitore !== undefined && prezzo_fornitore !== null && prezzo_fornitore !== '' ? Number(prezzo_fornitore) : null,
       immagine: finalImmagine
     };
 
-    const { data, error } = await supabase
-      .from('products')
-      .insert([payload])
-      .select();
+    let createdRow = null;
+    if (supabaseService) {
+      const fullPayload = {
+        ...basePayload,
+        immagine_thumbnail: finalThumb || (finalImmagine ? finalImmagine.split('#')[0] : ''),
+        immagini: finalGallery,
+        immagine_history: []
+      };
 
-    if (error) throw error;
+      let { data, error } = await supabaseService.from('products').insert([fullPayload]).select();
+      if (error) {
+        const msg = String(error.message || '').toLowerCase();
+        const missingMediaColumn = error.code === 'PGRST204' || msg.includes('immagini') || msg.includes('immagine_thumbnail') || msg.includes('immagine_history') || msg.includes('column');
+        if (!missingMediaColumn) throw error;
+        const fbRes = await supabaseService.from('products').insert([basePayload]).select();
+        if (fbErrOrThrow(fbRes.error)) throw fbRes.error;
+        data = fbRes.data;
+      }
+
+      createdRow = data && data[0] ? data[0] : { id: newLegacyId, ...basePayload };
+      await setMediaEntryForProduct(createdRow, {
+        immagine: finalImmagine,
+        immagine_thumbnail: finalThumb || (finalImmagine ? finalImmagine.split('#')[0] : ''),
+        immagini: finalGallery,
+        immagine_history: []
+      }, supabaseService);
+    } else {
+      const localProds = JSON.parse(fs.readFileSync(LOCAL_PRODUCTS_FILE, 'utf8'));
+      createdRow = {
+        id: newLegacyId,
+        ...basePayload,
+        immagine_thumbnail: finalThumb || (finalImmagine ? finalImmagine.split('#')[0] : ''),
+        immagini: finalGallery,
+        immagine_history: []
+      };
+      localProds.push(createdRow);
+      fs.writeFileSync(LOCAL_PRODUCTS_FILE, JSON.stringify(localProds, null, 2), 'utf8');
+      await setMediaEntryForProduct(createdRow, {
+        immagine: finalImmagine,
+        immagine_thumbnail: createdRow.immagine_thumbnail,
+        immagini: finalGallery,
+        immagine_history: []
+      }, null);
+    }
 
     invalidateProductsCache();
-    return res.json({ success: true, source: 'supabase', product: data ? data[0] : payload });
+    const enrichedProduct = {
+      ...createdRow,
+      immagine: finalImmagine,
+      immagine_thumbnail: finalThumb || (finalImmagine ? finalImmagine.split('#')[0] : ''),
+      immagini: finalGallery,
+      immagine_history_count: 0
+    };
+    return res.json({
+      success: true,
+      source: supabaseService ? 'supabase' : 'local',
+      product: enrichedProduct,
+      warnings: imageWarnings
+    });
   } catch (err) {
     console.warn("⚠️ Errore durante l'inserimento su Supabase:", err.message);
-    return res.status(500).json({ success: false, error: err.message });
+    return res.status(err.statusCode || 500).json({ success: false, code: err.code, error: err.message });
   }
 });
 
-// PUT /api/products/:id - Modifica un prodotto direttamente su Supabase (protetto admin)
+function fbErrOrThrow(err) {
+  return Boolean(err);
+}
+
+// PUT /api/products/:id - Modifica un prodotto (service_role su Supabase, con cronologia immagini e supporto galleria)
 app.put('/api/products/:id', adminAuthMiddleware, async (req, res) => {
   try {
     const { id } = req.params;
-    const { squadra, categoria, target, versione, stagione, prezzo, immagine, image_url, prezzo_fornitore } = req.body;
+    const {
+      squadra, categoria, target, versione, stagione, prezzo,
+      immagine, image_url, immagini, prezzo_fornitore, tipo, filtro_catalogo, preserveExactFields
+    } = req.body || {};
 
-    const supabase = getSupabaseClient();
-    if (!supabase) {
-      throw new Error("Supabase client is not configured.");
+    const supabaseService = getRequiredServiceRoleSupabaseClient();
+    const found = await findProductRecordForAdmin(id, supabaseService);
+    if (!found) {
+      return res.status(404).json({ success: false, error: "Prodotto non trovato." });
     }
+    const original = found.product;
 
-    // Recupera l'oggetto originale da Supabase per fondere i campi
-    const { data: original, error: fetchError } = await supabase.from('products').select('*').eq('id', id).single();
-    if (fetchError) {
-      return res.status(404).json({ success: false, error: "Prodotto non trovato su Supabase: " + fetchError.message });
-    }
-
-    // 1. Normalizzazioni e canonizzazioni per garantire l'assenza di duplicati
     let normalizedSquadra = original.squadra;
     if (squadra !== undefined) {
-      const { data: dbTeams } = await supabase.from('teams').select('name');
-      const existingTeamNames = dbTeams ? dbTeams.map(t => t.name) : [];
-      normalizedSquadra = trovaValoreCanonicoGenerico(squadra, existingTeamNames);
+      if (preserveExactFields) {
+        normalizedSquadra = String(squadra).trim();
+      } else if (supabaseService) {
+        const { data: dbTeams } = await supabaseService.from('teams').select('name');
+        const existingTeamNames = dbTeams ? dbTeams.map(t => t.name) : [];
+        normalizedSquadra = traduciTestoProdotto(trovaValoreCanonicoGenerico(squadra, existingTeamNames));
+      } else {
+        normalizedSquadra = traduciTestoProdotto(String(squadra).trim());
+      }
     }
 
     let normalizedStagione = original.stagione;
     if (stagione !== undefined) {
-      const { data: dbProds } = await supabase.from('products').select('stagione');
-      const existingSeasons = dbProds ? [...new Set(dbProds.map(p => p.stagione).filter(Boolean))] : [];
-      normalizedStagione = trovaValoreCanonicoGenerico(normalizzaSeason(stagione), existingSeasons);
+      if (preserveExactFields) {
+        normalizedStagione = normalizzaSeason(stagione);
+      } else if (supabaseService) {
+        const { data: dbProds } = await supabaseService.from('products').select('stagione');
+        const existingSeasons = dbProds ? [...new Set(dbProds.map(p => p.stagione).filter(Boolean))] : [];
+        normalizedStagione = trovaValoreCanonicoGenerico(normalizzaSeason(stagione), existingSeasons);
+      } else {
+        normalizedStagione = normalizzaSeason(stagione);
+      }
     }
 
     const normalizedCategoria = categoria !== undefined ? normalizzaCategoria(categoria) : original.categoria;
+    const finalTarget = target !== undefined ? target : original.target;
+    const finalVersione = versione !== undefined
+      ? (preserveExactFields ? String(versione).trim() : traduciTestoProdotto(formattaNomenclaturaVersione(normalizedSquadra, normalizedCategoria, versione, normalizedStagione)))
+      : original.versione;
+
+    // Stato immagini precedente (per eventuale snapshot nella cronologia)
+    const registry = await getProductMediaRegistry(supabaseService);
+    const existingMediaEntry = getMediaEntryForProduct(original, registry);
+    const prevSnapshot = buildImageSnapshot(original, existingMediaEntry);
+    const prevHistory = (Array.isArray(original.immagine_history) && original.immagine_history.length > 0)
+      ? original.immagine_history
+      : ((existingMediaEntry && Array.isArray(existingMediaEntry.immagine_history)) ? existingMediaEntry.immagine_history : []);
 
     const rawInputImmagine = immagine !== undefined ? immagine : (image_url !== undefined ? image_url : undefined);
-    const finalTarget = target !== undefined ? target : original.target;
-    const finalVersione = versione !== undefined ? formattaNomenclaturaVersione(normalizedSquadra, normalizedCategoria, versione, normalizedStagione) : original.versione;
+    const hasImagesUpdate = Array.isArray(immagini) || rawInputImmagine !== undefined;
 
-    // Persistenza e validazione atomica su Supabase Storage per modifiche
-    let resolvedImmagine = original.immagine;
-    if (rawInputImmagine !== undefined) {
-      const candidateRaw = String(rawInputImmagine).trim();
-      if (!candidateRaw) {
-        resolvedImmagine = "";
-      } else if (candidateRaw === String(original.immagine).trim()) {
-        resolvedImmagine = original.immagine;
+    let resolvedImmagine = prevSnapshot.immagine;
+    let resolvedThumb = prevSnapshot.immagine_thumbnail;
+    let resolvedGallery = prevSnapshot.immagini;
+    let nextHistory = prevHistory;
+    let imageWarnings = [];
+
+    if (hasImagesUpdate) {
+      const candidateGallery = Array.isArray(immagini) ? immagini : [];
+      const candidateSingle = rawInputImmagine !== undefined ? String(rawInputImmagine).trim() : '';
+
+      if (candidateGallery.length === 0 && candidateSingle === '') {
+        resolvedImmagine = '';
+        resolvedThumb = '';
+        resolvedGallery = [];
       } else {
-        const [cleanImg, transformSuffix] = candidateRaw.includes('#') 
-          ? [candidateRaw.split('#')[0].trim(), '#' + candidateRaw.split('#').slice(1).join('#')] 
-          : [candidateRaw, ''];
-
-        if (cleanImg.startsWith('/uploads/') || cleanImg.startsWith('uploads/')) {
-          return res.status(400).json({
-            success: false,
-            error: "I percorsi locali effimeri (/uploads/prodotti/) non sono ammessi. L'immagine deve risiedere su Supabase Storage."
+        try {
+          const mediaRes = await resolveAndPersistProductImagesList({
+            imagesInput: candidateGallery,
+            fallbackSingleUrl: candidateSingle,
+            productId: original.id,
+            allowPartialExternalFailure: true
           });
-        }
-
-        if (isSupabaseStorageProductUrl(cleanImg)) {
-          resolvedImmagine = cleanImg + transformSuffix;
-        } else {
-          try {
-            const persistResult = await processAndPersistProductImage({
-              imageSource: cleanImg,
-              productId: id,
-              originalUrl: cleanImg
-            });
-            resolvedImmagine = persistResult.publicUrl + transformSuffix;
-          } catch (imgErr) {
-            return res.status(400).json({
-              success: false,
-              error: `Impossibile persistere l'immagine su Supabase Storage: ${imgErr.message}. Prodotto non modificato.`
-            });
-          }
+          resolvedImmagine = mediaRes.immagine;
+          resolvedThumb = mediaRes.immagine_thumbnail;
+          resolvedGallery = mediaRes.immagini;
+          imageWarnings = mediaRes.warnings || [];
+        } catch (imgErr) {
+          return res.status(imgErr.statusCode || 400).json({
+            success: false,
+            code: imgErr.code,
+            error: `Impossibile persistere l'immagine su Supabase Storage: ${imgErr.message}. Prodotto non modificato.`
+          });
         }
 
         try {
@@ -8996,35 +9770,243 @@ app.put('/api/products/:id', adminAuthMiddleware, async (req, res) => {
           return res.status(400).json({ success: false, error: valErr.message });
         }
       }
+
+      const imagesChanged =
+        resolvedImmagine !== prevSnapshot.immagine ||
+        JSON.stringify(resolvedGallery.map(i => i.url)) !== JSON.stringify((prevSnapshot.immagini || []).map(i => i.url));
+      if (imagesChanged) {
+        nextHistory = appendHistorySnapshot(prevHistory, prevSnapshot);
+      }
     }
 
-    const payload = {
-      squadra: traduciTestoProdotto(normalizedSquadra),
+    const baseUpdatePayload = {
+      squadra: normalizedSquadra,
       categoria: normalizedCategoria,
       target: finalTarget || "Adulto",
-      versione: traduciTestoProdotto(finalVersione),
+      versione: finalVersione,
       stagione: normalizedStagione,
       prezzo: prezzo !== undefined ? Number(prezzo) : original.prezzo,
-      immagine: resolvedImmagine,
       prezzo_fornitore: prezzo_fornitore !== undefined ? (prezzo_fornitore !== null && prezzo_fornitore !== '' ? Number(prezzo_fornitore) : null) : original.prezzo_fornitore
     };
-    if (payload.categoria === 'Portiere') {
-      payload.filtro_catalogo = 'Portiere';
+    if (tipo !== undefined) baseUpdatePayload.tipo = tipo;
+    if (filtro_catalogo !== undefined) {
+      baseUpdatePayload.filtro_catalogo = filtro_catalogo;
+    } else if (baseUpdatePayload.categoria === 'Portiere') {
+      baseUpdatePayload.filtro_catalogo = 'Portiere';
     }
 
-    const { data, error } = await supabase
-      .from('products')
-      .update(payload)
-      .eq('id', id)
-      .select();
+    const updated = await persistProductMediaResilient({
+      supabaseService,
+      productRow: original,
+      matchCol: found.matchCol,
+      matchVal: found.matchVal,
+      baseUpdatePayload,
+      mediaPayload: {
+        immagine: resolvedImmagine,
+        immagine_thumbnail: resolvedThumb,
+        immagini: resolvedGallery,
+        immagine_history: nextHistory
+      }
+    });
 
-    if (error) throw error;
+    if (found.source === 'local' && found.localProds) {
+      found.localProds[found.localIdx] = { ...original, ...updated };
+      fs.writeFileSync(LOCAL_PRODUCTS_FILE, JSON.stringify(found.localProds, null, 2), 'utf8');
+    }
 
     invalidateProductsCache();
-    return res.json({ success: true, source: 'supabase', product: data ? data[0] : payload });
+    return res.json({
+      success: true,
+      source: found.source,
+      product: {
+        ...updated,
+        immagine_history_count: Array.isArray(nextHistory) ? nextHistory.length : 0
+      },
+      warnings: imageWarnings
+    });
   } catch (err) {
     console.warn("⚠️ Errore durante la modifica su Supabase:", err.message);
-    return res.status(500).json({ success: false, error: err.message });
+    return res.status(err.statusCode || 500).json({ success: false, code: err.code, error: err.message });
+  }
+});
+
+// GET /api/admin/products/:id/images/history - Recupera stato attuale immagini e cronologia ripristino (protetto admin)
+app.get('/api/admin/products/:id/images/history', adminAuthMiddleware, async (req, res) => {
+  try {
+    const supabaseService = getRequiredServiceRoleSupabaseClient();
+    const found = await findProductRecordForAdmin(req.params.id, supabaseService);
+    if (!found) {
+      return res.status(404).json({ success: false, error: "Prodotto non trovato." });
+    }
+    const product = found.product;
+    const registry = await getProductMediaRegistry(supabaseService);
+    const mediaEntry = getMediaEntryForProduct(product, registry);
+    const current = buildImageSnapshot(product, mediaEntry);
+    const history = (Array.isArray(product.immagine_history) && product.immagine_history.length > 0)
+      ? product.immagine_history
+      : ((mediaEntry && Array.isArray(mediaEntry.immagine_history)) ? mediaEntry.immagine_history : []);
+
+    return res.json({
+      success: true,
+      product: {
+        id: product.id,
+        legacy_id: product.legacy_id,
+        squadra: product.squadra,
+        versione: product.versione,
+        stagione: product.stagione,
+        prezzo: product.prezzo
+      },
+      current,
+      history
+    });
+  } catch (err) {
+    console.error("❌ Errore GET /api/admin/products/:id/images/history:", err.message);
+    return res.status(err.statusCode || 500).json({ success: false, code: err.code, error: err.message });
+  }
+});
+
+// PUT /api/admin/products/:id/images - Sostituisce SOLO le immagini di un prodotto esistente (salva cronologia, NON modifica ID/prezzi/taglie/ordini)
+app.put('/api/admin/products/:id/images', adminAuthMiddleware, async (req, res) => {
+  try {
+    const { immagini, immagine } = req.body || {};
+    const supabaseService = getRequiredServiceRoleSupabaseClient();
+    const found = await findProductRecordForAdmin(req.params.id, supabaseService);
+    if (!found) {
+      return res.status(404).json({ success: false, error: "Prodotto non trovato." });
+    }
+    const original = found.product;
+
+    const registry = await getProductMediaRegistry(supabaseService);
+    const existingMediaEntry = getMediaEntryForProduct(original, registry);
+    const prevSnapshot = buildImageSnapshot(original, existingMediaEntry);
+    const prevHistory = (Array.isArray(original.immagine_history) && original.immagine_history.length > 0)
+      ? original.immagine_history
+      : ((existingMediaEntry && Array.isArray(existingMediaEntry.immagine_history)) ? existingMediaEntry.immagine_history : []);
+
+    const mediaRes = await resolveAndPersistProductImagesList({
+      imagesInput: Array.isArray(immagini) ? immagini : [],
+      fallbackSingleUrl: String(immagine || '').trim(),
+      productId: original.id,
+      allowPartialExternalFailure: true
+    });
+
+    if (!mediaRes.immagine && (!mediaRes.immagini || mediaRes.immagini.length === 0)) {
+      return res.status(400).json({ success: false, error: "Carica o seleziona almeno una foto valida prima di salvare." });
+    }
+
+    const nextHistory = appendHistorySnapshot(prevHistory, prevSnapshot);
+
+    const updated = await persistProductMediaResilient({
+      supabaseService,
+      productRow: original,
+      matchCol: found.matchCol,
+      matchVal: found.matchVal,
+      baseUpdatePayload: {},
+      mediaPayload: {
+        immagine: mediaRes.immagine,
+        immagine_thumbnail: mediaRes.immagine_thumbnail,
+        immagini: mediaRes.immagini,
+        immagine_history: nextHistory
+      }
+    });
+
+    if (found.source === 'local' && found.localProds) {
+      found.localProds[found.localIdx] = { ...original, ...updated };
+      fs.writeFileSync(LOCAL_PRODUCTS_FILE, JSON.stringify(found.localProds, null, 2), 'utf8');
+    }
+
+    invalidateProductsCache();
+    return res.json({
+      success: true,
+      product: {
+        ...updated,
+        immagine_history_count: nextHistory.length
+      },
+      warnings: mediaRes.warnings || [],
+      historyCount: nextHistory.length
+    });
+  } catch (err) {
+    console.error("❌ Errore PUT /api/admin/products/:id/images:", err.message);
+    return res.status(err.statusCode || 500).json({ success: false, code: err.code, error: err.message });
+  }
+});
+
+// POST /api/admin/products/:id/images/restore - Ripristina le immagini precedenti dalla cronologia senza toccare altri campi
+app.post('/api/admin/products/:id/images/restore', adminAuthMiddleware, async (req, res) => {
+  try {
+    const { historyIndex } = req.body || {};
+    const supabaseService = getRequiredServiceRoleSupabaseClient();
+    const found = await findProductRecordForAdmin(req.params.id, supabaseService);
+    if (!found) {
+      return res.status(404).json({ success: false, error: "Prodotto non trovato." });
+    }
+    const original = found.product;
+
+    const registry = await getProductMediaRegistry(supabaseService);
+    const existingMediaEntry = getMediaEntryForProduct(original, registry);
+    const prevSnapshot = buildImageSnapshot(original, existingMediaEntry);
+    const history = (Array.isArray(original.immagine_history) && original.immagine_history.length > 0)
+      ? [...original.immagine_history]
+      : ((existingMediaEntry && Array.isArray(existingMediaEntry.immagine_history)) ? [...existingMediaEntry.immagine_history] : []);
+
+    if (history.length === 0) {
+      return res.status(404).json({ success: false, error: "Nessuna immagine precedente disponibile da ripristinare." });
+    }
+
+    const idx = Number.isInteger(Number(historyIndex)) ? Number(historyIndex) : 0;
+    if (idx < 0 || idx >= history.length) {
+      return res.status(400).json({ success: false, error: "Indice cronologia non valido." });
+    }
+
+    const targetSnapshot = history[idx];
+    const remainingHistory = history.filter((_, i) => i !== idx);
+    const nextHistory = appendHistorySnapshot(remainingHistory, prevSnapshot);
+
+    const restoredImg = String(targetSnapshot.immagine || '').trim();
+    const restoredGallery = normalizeStoredGalleryItems(
+      targetSnapshot.immagini,
+      restoredImg,
+      targetSnapshot.immagine_thumbnail
+    );
+    const restoredMain = restoredGallery.find(item => item.isMain) || restoredGallery[0] || null;
+    const restoredThumb = String(
+      targetSnapshot.immagine_thumbnail ||
+      (restoredMain && restoredMain.thumbnailUrl) ||
+      restoredImg.split('#')[0]
+    ).trim();
+
+    const updated = await persistProductMediaResilient({
+      supabaseService,
+      productRow: original,
+      matchCol: found.matchCol,
+      matchVal: found.matchVal,
+      baseUpdatePayload: {},
+      mediaPayload: {
+        immagine: restoredImg,
+        immagine_thumbnail: restoredThumb,
+        immagini: restoredGallery,
+        immagine_history: nextHistory
+      }
+    });
+
+    if (found.source === 'local' && found.localProds) {
+      found.localProds[found.localIdx] = { ...original, ...updated };
+      fs.writeFileSync(LOCAL_PRODUCTS_FILE, JSON.stringify(found.localProds, null, 2), 'utf8');
+    }
+
+    invalidateProductsCache();
+    return res.json({
+      success: true,
+      restored: true,
+      product: {
+        ...updated,
+        immagine_history_count: nextHistory.length
+      },
+      historyCount: nextHistory.length
+    });
+  } catch (err) {
+    console.error("❌ Errore POST /api/admin/products/:id/images/restore:", err.message);
+    return res.status(err.statusCode || 500).json({ success: false, code: err.code, error: err.message });
   }
 });
 
@@ -22656,7 +23638,18 @@ singleOrderController = setupSingleOrderEndpoints(app, {
   ricostruisciCarrelloDaStringhe,
   normalizzaStatoPagamento,
   parseFlexibleDecimal,
-  getLocalOrders
+  getLocalOrders,
+  exceljs,
+  sharp,
+  downloadImageAsBuffer,
+  detectImageFormat,
+  normalizeWorkbookDrawingML,
+  estraiUrlImmaginePulito,
+  formatCustomizationForSummaryExcel,
+  normalizzaStringaMatching,
+  arrotondaTotaleCommerciale,
+  buildNormalizedProductsList,
+  generaExcelLotto
 });
 
 // Helper di tracciamento per i Lotti (Tracking Lotto)
@@ -23180,44 +24173,53 @@ app.get('/api/admin/performance/status', (req, res) => {
   }
 });
 
-// POST /api/admin/store-image - Salva l'immagine su Supabase Storage (persistente) ed aggiorna il DB (protetto admin)
+// POST /api/admin/store-image - Salva l'immagine su Supabase Storage (esclusivamente via service_role) ed opzionalmente aggiorna il DB (protetto admin)
 app.post('/api/admin/store-image', adminAuthMiddleware, async (req, res) => {
   try {
-    const { productId, originalUrl, imageBase64 } = req.body || {};
+    const {
+      productId,
+      originalUrl,
+      imageBase64,
+      replaceMode = false,
+      preserveExisting = false,
+      updateProduct = false
+    } = req.body || {};
 
     if (!productId && !originalUrl && !imageBase64) {
       return res.status(400).json({ success: false, error: "Dati richiesta mancanti (richiesto productId, originalUrl o imageBase64)." });
     }
 
-    // 1. Se l'URL fornito è già un URL Supabase Storage valido, non rielaborare né sovrascrivere
-    if (originalUrl && isSupabaseStorageProductUrl(originalUrl)) {
+    const hasNewUploadOrReplace = Boolean(imageBase64 && typeof imageBase64 === 'string' && imageBase64.trim()) || replaceMode === true;
+
+    // 1. Se l'URL fornito è già un URL Supabase Storage valido (e non è in corso un upload manuale), restituisci senza rielaborare
+    if (!imageBase64 && originalUrl && isSupabaseStorageProductUrl(originalUrl)) {
       return res.json({
         success: true,
-        productId: productId,
+        productId: productId || null,
         internalUrl: originalUrl,
+        thumbnailUrl: originalUrl.split('#')[0],
         alreadyMigrated: true,
+        source: 'storage',
         storage: 'supabase'
       });
     }
 
-    const supabase = getSupabaseAdminClient() || getSupabaseClient();
+    // Client esclusivo service_role obbligatorio per upload amministrativi su Storage
+    const supabaseService = getRequiredServiceRoleSupabaseClient();
 
-    // 2. Protezione regressione: se il prodotto nel DB ha già un URL Supabase Storage valido, preservalo
-    if (supabase && productId) {
+    // 2. Protezione regressione solo per migrazioni batch legacy che richiedono esplicitamente preserveExisting === true
+    if (preserveExisting === true && !hasNewUploadOrReplace && supabaseService && productId) {
       try {
-        const isNum = !isNaN(Number(productId)) && String(productId).indexOf('-') === -1;
-        const query = supabase.from('products').select('immagine');
-        const { data: curProd } = isNum 
-          ? await query.eq('legacy_id', Number(productId)).maybeSingle() 
-          : await query.eq('id', String(productId)).maybeSingle();
-
+        const found = await findProductRecordForAdmin(productId, supabaseService);
+        const curProd = found && found.product;
         if (curProd && curProd.immagine && isSupabaseStorageProductUrl(curProd.immagine)) {
-          console.log(`[PROTEZIONE] Prodotto ${productId} possiede già immagine su Supabase Storage: ${curProd.immagine}. Preservata.`);
           return res.json({
             success: true,
             productId: productId,
             internalUrl: curProd.immagine,
+            thumbnailUrl: curProd.immagine.split('#')[0],
             alreadyMigrated: true,
+            source: 'storage',
             storage: 'supabase'
           });
         }
@@ -23226,7 +24228,7 @@ app.post('/api/admin/store-image', adminAuthMiddleware, async (req, res) => {
       }
     }
 
-    // 3. Processa e carica esclusivamente su Supabase Storage tramite il servizio centralizzato
+    // 3. Processa e carica esclusivamente tramite service_role su Supabase Storage
     const imageSource = (imageBase64 && typeof imageBase64 === 'string' && imageBase64.trim())
       ? imageBase64
       : originalUrl;
@@ -23237,61 +24239,85 @@ app.post('/api/admin/store-image', adminAuthMiddleware, async (req, res) => {
 
     const persistResult = await processAndPersistProductImage({
       imageSource: imageSource,
-      productId: productId,
-      originalUrl: originalUrl
+      productId: productId || null,
+      originalUrl: originalUrl || '',
+      sourceType: (imageBase64 && typeof imageBase64 === 'string' && imageBase64.trim()) ? 'manual' : 'url'
     });
 
     const persistentUrl = persistResult.publicUrl;
+    const thumbnailUrl = persistResult.thumbnailUrl || persistentUrl;
 
-    // 4. Aggiorna riferimento persistente nel database (con URL Supabase Storage verificato)
-    if (supabase && productId) {
-      try {
-        const isNum = !isNaN(Number(productId)) && String(productId).indexOf('-') === -1;
-        if (isNum) {
-          await supabase.from('products').update({ immagine: persistentUrl }).eq('legacy_id', Number(productId));
-        } else {
-          await supabase.from('products').update({ immagine: persistentUrl }).eq('id', String(productId));
-        }
-      } catch (errDb) {
-        console.warn("⚠️ Aggiornamento immagine Supabase avviso:", errDb.message);
-      }
-    }
-
-    // Aggiorna anche file locale di cache/fallback se presente
+    // 4. Aggiornamento immediato del DB solo se esplicitamente richiesto con productId
     let updatedInLocal = false;
-    if (fs.existsSync(LOCAL_PRODUCTS_FILE) && productId) {
-      try {
-        let localProds = JSON.parse(fs.readFileSync(LOCAL_PRODUCTS_FILE, 'utf8'));
-        const idx = localProds.findIndex(p => 
-          String(p.id) === String(productId) || 
-          String(p.legacy_id) === String(productId)
-        );
-        if (idx !== -1) {
-          if (!localProds[idx].immagine_originale && localProds[idx].immagine && !localProds[idx].immagine.startsWith('/uploads/')) {
-            localProds[idx].immagine_originale = localProds[idx].immagine;
+    if (productId && (updateProduct === true || !imageBase64)) {
+      if (supabaseService) {
+        try {
+          const found = await findProductRecordForAdmin(productId, supabaseService);
+          if (found && found.product) {
+            const registry = await getProductMediaRegistry(supabaseService);
+            const existingEntry = getMediaEntryForProduct(found.product, registry);
+            const prevSnapshot = buildImageSnapshot(found.product, existingEntry);
+            const prevHistory = (existingEntry && Array.isArray(existingEntry.immagine_history)) ? existingEntry.immagine_history : [];
+            const nextHistory = appendHistorySnapshot(prevHistory, prevSnapshot);
+            await persistProductMediaResilient({
+              supabaseService,
+              productRow: found.product,
+              matchCol: found.matchCol,
+              matchVal: found.matchVal,
+              baseUpdatePayload: {},
+              mediaPayload: {
+                immagine: persistentUrl,
+                immagine_thumbnail: thumbnailUrl,
+                immagini: [{ url: persistentUrl, thumbnailUrl, isMain: true, source: persistResult.source || 'manual' }],
+                immagine_history: nextHistory
+              }
+            });
           }
-          localProds[idx].immagine = persistentUrl;
-          fs.writeFileSync(LOCAL_PRODUCTS_FILE, JSON.stringify(localProds, null, 2), 'utf8');
-          updatedInLocal = true;
+        } catch (errDb) {
+          console.warn("⚠️ Aggiornamento immagine Supabase avviso:", errDb.message);
         }
-      } catch (locErr) {
-        console.warn("⚠️ Avviso aggiornamento cache locale:", locErr.message);
       }
-    }
 
-    invalidateProductsCache();
+      if (fs.existsSync(LOCAL_PRODUCTS_FILE)) {
+        try {
+          let localProds = JSON.parse(fs.readFileSync(LOCAL_PRODUCTS_FILE, 'utf8'));
+          const idx = localProds.findIndex(p => String(p.id) === String(productId) || String(p.legacy_id) === String(productId));
+          if (idx !== -1) {
+            if (!localProds[idx].immagine_originale && localProds[idx].immagine && !localProds[idx].immagine.startsWith('/uploads/')) {
+              localProds[idx].immagine_originale = localProds[idx].immagine;
+            }
+            localProds[idx].immagine = persistentUrl;
+            localProds[idx].immagine_thumbnail = thumbnailUrl;
+            fs.writeFileSync(LOCAL_PRODUCTS_FILE, JSON.stringify(localProds, null, 2), 'utf8');
+            updatedInLocal = true;
+          }
+        } catch (locErr) {
+          console.warn("⚠️ Avviso aggiornamento cache locale:", locErr.message);
+        }
+      }
+      invalidateProductsCache();
+    }
 
     return res.json({
       success: true,
-      productId: productId,
+      productId: productId || null,
       internalUrl: persistentUrl,
+      thumbnailUrl: thumbnailUrl,
       filename: persistResult.filename,
+      thumbFilename: persistResult.thumbFilename,
+      width: persistResult.width,
+      height: persistResult.height,
+      source: persistResult.source || 'manual',
       storage: 'supabase',
       updatedInLocal: updatedInLocal
     });
   } catch (err) {
     console.error("❌ Errore /api/admin/store-image:", err.message);
-    return res.status(500).json({ success: false, error: err.message });
+    return res.status(err.statusCode || 500).json({
+      success: false,
+      code: err.code || 'STORE_IMAGE_ERROR',
+      error: err.message
+    });
   }
 });
 
