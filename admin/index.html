@@ -884,151 +884,65 @@
                     <div id="single-orders-system-alert-text" class="space-y-1 font-medium"></div>
                 </div>
 
-                <!-- Statistiche Esclusive Ordini Singoli (Dark Luxury) -->
-                <div id="single-orders-stats-panel" class="bg-[#111111] border border-brand-gold/30 rounded-3xl p-5 shadow-xl space-y-4 text-white">
-                    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-white/10 pb-3.5">
-                        <div>
-                            <h3 class="text-sm font-black text-white flex items-center gap-2 tracking-wide">
-                                <span class="text-brand-gold">📊</span> Statistiche Ordini Singoli
-                            </h3>
-                            <p class="text-[11px] text-white/60 mt-0.5">Metriche calcolate esclusivamente sui record di <span class="font-mono text-brand-gold/90">public.single_orders</span> (ordini manuali e convertiti inclusi nei totali).</p>
-                        </div>
-                        <span id="so-stats-scope-badge" class="inline-flex items-center px-3 py-1 rounded-lg bg-[#0B0B0B] text-brand-gold border border-brand-gold/30 text-[10px] font-mono font-bold">
-                            0 attivi • 0 esclusi
+                <!-- Riepilogo Operativo Ordini Singoli (Minimal Dark Luxury - Solo Conteggi & Stati) -->
+                <div id="single-orders-stats-panel" class="bg-[#111111] border border-white/10 rounded-2xl p-4 shadow-xl space-y-3 text-white">
+                    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-2.5">
+                        <h3 class="text-xs font-bold uppercase tracking-widest text-white/70 flex items-center gap-2">
+                            <span class="w-1.5 h-1.5 rounded-full bg-brand-gold"></span>
+                            Statistiche Ordini Singoli
+                        </h3>
+                        <span id="so-stats-excluded-badge" class="hidden inline-flex items-center px-2.5 py-0.5 rounded-md bg-[#0B0B0B] text-white/45 border border-white/10 text-[10px] font-mono">
+                            Esclusi: 0 annullati • 0 rimborsati
                         </span>
                     </div>
 
-                    <!-- Riga Superiore: 4 KPI Principali -->
-                    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
-                        <div class="p-4 rounded-2xl bg-[#0B0B0B] border border-white/10 space-y-1.5">
-                            <span class="text-[10px] font-bold uppercase tracking-wider text-white/60 block">Totale Ordini Singoli</span>
-                            <div class="flex items-baseline justify-between gap-2">
-                                <span id="so-stat-total-count" class="text-2xl font-black text-white font-mono tabular-nums">0</span>
-                                <span id="so-stat-active-pill" class="text-[10px] font-bold px-2 py-0.5 rounded bg-white/10 text-white/80 font-mono">0 attivi</span>
-                            </div>
-                            <span id="so-stat-total-sub" class="text-[11px] text-white/55 font-mono block">0 annullati • 0 rimborsi</span>
+                    <div class="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2.5">
+                        <!-- 1. TOTALE ORDINI -->
+                        <div class="px-3.5 py-3 rounded-xl bg-[#0B0B0B] border border-brand-gold/30 flex flex-col justify-between">
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-brand-gold/90 truncate">Totale Ordini</span>
+                            <span id="so-stat-total-valid" class="text-xl font-black text-white font-mono tabular-nums mt-1">0</span>
                         </div>
 
-                        <div class="p-4 rounded-2xl bg-[#0B0B0B] border border-brand-gold/40 space-y-1.5">
-                            <span class="text-[10px] font-bold uppercase tracking-wider text-brand-gold block">Fatturato Ordini Singoli</span>
-                            <div class="flex items-baseline justify-between gap-2">
-                                <span id="so-stat-revenue" class="text-2xl font-black text-brand-gold font-mono tabular-nums">€0,00</span>
-                            </div>
-                            <span id="so-stat-revenue-sub" class="text-[11px] text-white/65 font-mono block">Incassato: €0,00 • Da incassare: €0,00</span>
+                        <!-- 2. PAGATI -->
+                        <div class="px-3.5 py-3 rounded-xl bg-[#0B0B0B] border border-emerald-500/25 flex flex-col justify-between">
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-emerald-400/90 truncate">Pagati</span>
+                            <span id="so-stat-pay-paid-count" class="text-xl font-black text-emerald-400 font-mono tabular-nums mt-1">0</span>
                         </div>
 
-                        <div class="p-4 rounded-2xl bg-[#0B0B0B] border border-white/10 space-y-1.5">
-                            <span class="text-[10px] font-bold uppercase tracking-wider text-white/60 block">Costi Totali</span>
-                            <div class="flex items-baseline justify-between gap-2">
-                                <span id="so-stat-costs" class="text-2xl font-black text-slate-100 font-mono tabular-nums">€0,00</span>
-                            </div>
-                            <span id="so-stat-costs-sub" class="text-[11px] text-white/55 font-mono block">Somma costi effettivi in EUR</span>
+                        <!-- 3. DA PAGARE -->
+                        <div class="px-3.5 py-3 rounded-xl bg-[#0B0B0B] border border-amber-500/25 flex flex-col justify-between">
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-amber-300/90 truncate">Da pagare</span>
+                            <span id="so-stat-pay-pending-count" class="text-xl font-black text-amber-300 font-mono tabular-nums mt-1">0</span>
                         </div>
 
-                        <div class="p-4 rounded-2xl bg-[#0B0B0B] border border-emerald-500/35 space-y-1.5">
-                            <span class="text-[10px] font-bold uppercase tracking-wider text-emerald-400 block">Profitto Totale</span>
-                            <div class="flex items-baseline justify-between gap-2">
-                                <span id="so-stat-profit" class="text-2xl font-black text-emerald-400 font-mono tabular-nums">€0,00</span>
-                                <span id="so-stat-margin-badge" class="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-950/70 text-emerald-300 border border-emerald-500/30 font-mono">0,0%</span>
-                            </div>
-                            <span id="so-stat-profit-sub" class="text-[11px] text-white/60 font-mono block">Margine medio su ordini validi</span>
-                        </div>
-                    </div>
-
-                    <!-- Riga Inferiore: Distribuzione Stato Ordine, Stato Pagamento, Provenienza -->
-                    <div class="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
-                        <!-- Card 1: Distribuzione per Stato Ordine -->
-                        <div class="p-4 rounded-2xl bg-[#0B0B0B] border border-white/10 space-y-3">
-                            <div class="flex items-center justify-between border-b border-white/10 pb-2">
-                                <h4 class="text-[11px] font-black uppercase tracking-wider text-brand-gold">Stato Ordine</h4>
-                                <div class="flex items-center gap-1.5 text-[10px] font-mono">
-                                    <span class="px-2 py-0.5 rounded bg-amber-950/60 text-amber-300 border border-amber-500/30">Prep: <strong id="so-stat-status-prep">0</strong></span>
-                                    <span class="px-2 py-0.5 rounded bg-emerald-950/60 text-emerald-300 border border-emerald-500/30">Sped/Compl: <strong id="so-stat-status-shipped">0</strong></span>
-                                </div>
-                            </div>
-                            <div id="so-stat-order-status-list" class="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
-                                <div class="flex items-center justify-between text-white/75"><span>In attesa conf.</span><strong id="so-stat-st-attesa" class="font-mono text-amber-300">0</strong></div>
-                                <div class="flex items-center justify-between text-white/75"><span>In preparazione</span><strong id="so-stat-st-preparazione" class="font-mono text-white">0</strong></div>
-                                <div class="flex items-center justify-between text-white/75"><span>Ord. fornitore</span><strong id="so-stat-st-fornitore" class="font-mono text-indigo-300">0</strong></div>
-                                <div class="flex items-center justify-between text-white/75"><span>Spedito</span><strong id="so-stat-st-spedito" class="font-mono text-sky-300">0</strong></div>
-                                <div class="flex items-center justify-between text-white/75"><span>Consegnato</span><strong id="so-stat-st-consegnato" class="font-mono text-emerald-400">0</strong></div>
-                                <div class="flex items-center justify-between text-white/75"><span>Annullato</span><strong id="so-stat-st-annullato" class="font-mono text-rose-400">0</strong></div>
-                            </div>
-                            <div id="so-stat-order-status-extra" class="hidden pt-1 border-t border-white/10 text-[11px] text-white/65 space-y-1"></div>
+                        <!-- STATO REALE DB: IN ATTESA DI CONFERMA -->
+                        <div class="px-3.5 py-3 rounded-xl bg-[#0B0B0B] border border-white/10 flex flex-col justify-between">
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-white/55 truncate" title="In attesa di conferma">In attesa conferma</span>
+                            <span id="so-stat-st-attesa" class="text-xl font-black text-white/90 font-mono tabular-nums mt-1">0</span>
                         </div>
 
-                        <!-- Card 2: Distribuzione per Stato Pagamento -->
-                        <div class="p-4 rounded-2xl bg-[#0B0B0B] border border-white/10 space-y-3">
-                            <div class="flex items-center justify-between border-b border-white/10 pb-2">
-                                <h4 class="text-[11px] font-black uppercase tracking-wider text-brand-gold">Stato Pagamento</h4>
-                                <span class="text-[10px] text-white/50 font-mono">Valori su ordini non annullati</span>
-                            </div>
-                            <div class="space-y-2 text-xs">
-                                <div class="flex items-center justify-between p-2 rounded-xl bg-emerald-950/30 border border-emerald-500/25">
-                                    <span class="font-semibold text-emerald-300">Pagati</span>
-                                    <div class="text-right font-mono">
-                                        <strong id="so-stat-pay-paid-count" class="text-white">0</strong>
-                                        <span class="text-white/40 mx-1">•</span>
-                                        <span id="so-stat-pay-paid-eur" class="font-bold text-emerald-400">€0,00</span>
-                                    </div>
-                                </div>
-                                <div class="flex items-center justify-between p-2 rounded-xl bg-amber-950/30 border border-amber-500/25">
-                                    <span class="font-semibold text-amber-300">In attesa di pagamento</span>
-                                    <div class="text-right font-mono">
-                                        <strong id="so-stat-pay-pending-count" class="text-white">0</strong>
-                                        <span class="text-white/40 mx-1">•</span>
-                                        <span id="so-stat-pay-pending-eur" class="font-bold text-amber-300">€0,00</span>
-                                    </div>
-                                </div>
-                                <div class="flex items-center justify-between p-2 rounded-xl bg-rose-950/30 border border-rose-500/25">
-                                    <span class="font-semibold text-rose-300">Rimborsi</span>
-                                    <div class="text-right font-mono">
-                                        <strong id="so-stat-pay-refund-count" class="text-white">0</strong>
-                                        <span class="text-white/40 mx-1">•</span>
-                                        <span id="so-stat-pay-refund-eur" class="font-bold text-rose-400">€0,00</span>
-                                    </div>
-                                </div>
-                            </div>
+                        <!-- 4. IN PREPARAZIONE -->
+                        <div class="px-3.5 py-3 rounded-xl bg-[#0B0B0B] border border-white/10 flex flex-col justify-between">
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-white/65 truncate">In preparazione</span>
+                            <span id="so-stat-st-preparazione" class="text-xl font-black text-white font-mono tabular-nums mt-1">0</span>
                         </div>
 
-                        <!-- Card 3: Distinzione per Origine (Tutti inclusi nei totali) -->
-                        <div class="p-4 rounded-2xl bg-[#0B0B0B] border border-white/10 space-y-3">
-                            <div class="flex items-center justify-between border-b border-white/10 pb-2">
-                                <h4 class="text-[11px] font-black uppercase tracking-wider text-brand-gold">Provenienza Ordini</h4>
-                                <span class="text-[10px] text-white/50 font-mono">Entrambi inclusi nei totali</span>
-                            </div>
-                            <div class="space-y-2 text-xs">
-                                <div class="p-2.5 rounded-xl bg-[#161616] border border-sky-500/30 flex items-center justify-between gap-2">
-                                    <div>
-                                        <span class="font-bold text-sky-300 block">🔁 Convertiti da Lotto</span>
-                                        <span id="so-stat-orig-conv-sub" class="text-[10px] text-white/55 font-mono">0 totali • Profitto: €0,00</span>
-                                    </div>
-                                    <div class="text-right font-mono">
-                                        <span id="so-stat-orig-conv-count" class="text-sm font-black text-white block">0 ord.</span>
-                                        <span id="so-stat-orig-conv-rev" class="text-[11px] font-bold text-brand-gold">€0,00</span>
-                                    </div>
-                                </div>
-                                <div class="p-2.5 rounded-xl bg-[#161616] border border-amber-500/30 flex items-center justify-between gap-2">
-                                    <div>
-                                        <span class="font-bold text-amber-300 block">✍️ Inseriti Manualmente</span>
-                                        <span id="so-stat-orig-manual-sub" class="text-[10px] text-white/55 font-mono">0 totali • Profitto: €0,00</span>
-                                    </div>
-                                    <div class="text-right font-mono">
-                                        <span id="so-stat-orig-manual-count" class="text-sm font-black text-white block">0 ord.</span>
-                                        <span id="so-stat-orig-manual-rev" class="text-[11px] font-bold text-brand-gold">€0,00</span>
-                                    </div>
-                                </div>
-                                <div id="so-stat-orig-site-row" class="hidden p-2.5 rounded-xl bg-[#161616] border border-emerald-500/30 flex items-center justify-between gap-2">
-                                    <div>
-                                        <span class="font-bold text-emerald-300 block">🌐 Sito</span>
-                                        <span id="so-stat-orig-site-sub" class="text-[10px] text-white/55 font-mono">0 totali • Profitto: €0,00</span>
-                                    </div>
-                                    <div class="text-right font-mono">
-                                        <span id="so-stat-orig-site-count" class="text-sm font-black text-white block">0 ord.</span>
-                                        <span id="so-stat-orig-site-rev" class="text-[11px] font-bold text-brand-gold">€0,00</span>
-                                    </div>
-                                </div>
-                            </div>
+                        <!-- STATO REALE DB: ORDINATO AL FORNITORE -->
+                        <div class="px-3.5 py-3 rounded-xl bg-[#0B0B0B] border border-indigo-500/20 flex flex-col justify-between">
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-indigo-300/85 truncate" title="Ordinato al fornitore">Ord. fornitore</span>
+                            <span id="so-stat-st-fornitore" class="text-xl font-black text-indigo-300 font-mono tabular-nums mt-1">0</span>
+                        </div>
+
+                        <!-- 5. SPEDITI -->
+                        <div class="px-3.5 py-3 rounded-xl bg-[#0B0B0B] border border-sky-500/25 flex flex-col justify-between">
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-sky-300/90 truncate">Spediti</span>
+                            <span id="so-stat-st-spedito" class="text-xl font-black text-sky-300 font-mono tabular-nums mt-1">0</span>
+                        </div>
+
+                        <!-- 6. CONSEGNATI -->
+                        <div class="px-3.5 py-3 rounded-xl bg-[#0B0B0B] border border-emerald-500/25 flex flex-col justify-between">
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-emerald-400/90 truncate">Consegnati</span>
+                            <span id="so-stat-st-consegnato" class="text-xl font-black text-emerald-400 font-mono tabular-nums mt-1">0</span>
                         </div>
                     </div>
                 </div>
@@ -1077,7 +991,7 @@
                     </div>
                 </div>
 
-                <!-- Tabella Ordini Singoli (Minimal Dark Luxury - 4 Colonne) -->
+                <!-- Tabella Ordini Singoli (Minimal Dark Luxury - 5 Colonne) -->
                 <div class="bg-[#111111] border border-white/10 rounded-2xl shadow-xl overflow-hidden">
                     <div class="overflow-x-auto">
                         <table class="w-full text-left border-collapse">
@@ -1085,13 +999,14 @@
                                 <tr class="bg-[#0B0B0B] border-b border-white/10 text-white/50 text-[10px] font-bold uppercase tracking-widest">
                                     <th class="px-6 py-4">Numero Ordine</th>
                                     <th class="px-6 py-4">Cliente</th>
-                                    <th class="px-6 py-4">Economico</th>
+                                    <th class="px-6 py-4">Vendita</th>
+                                    <th class="px-6 py-4">Profitto</th>
                                     <th class="px-6 py-4 text-right">Azioni</th>
                                 </tr>
                             </thead>
                             <tbody id="single-orders-table-body" class="divide-y divide-white/[0.06] text-sm">
                                 <tr>
-                                    <td colspan="4" class="px-6 py-12 text-center text-white/40 text-xs">
+                                    <td colspan="5" class="px-6 py-12 text-center text-white/40 text-xs">
                                         Caricamento ordini singoli in corso...
                                     </td>
                                 </tr>
@@ -8631,6 +8546,6 @@
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="/admin/auth.js"></script>
     <script src="/admin/admin.js?v=2.0.7" defer></script>
-    <script src="/admin/single_orders.js?v=1.0.7" defer></script>
+    <script src="/admin/single_orders.js?v=1.0.9" defer></script>
 </body>
 </html>

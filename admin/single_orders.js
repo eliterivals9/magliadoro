@@ -104,6 +104,82 @@
         return `https://wa.me/${full}${text ? `?text=${encodeURIComponent(text)}` : ''}`;
     }
 
+    function parseOptDec(val) {
+        if (val === undefined || val === null) return null;
+        if (typeof val === 'number') return Number.isFinite(val) ? val : null;
+        const s = String(val).replace(/[€$\s]/g, '').replace(',', '.').trim();
+        if (!s) return null;
+        const n = Number(s);
+        return Number.isFinite(n) ? n : null;
+    }
+
+    /**
+     * Risolve il profitto effettivo (in EUR) del singolo ordine riutilizzando la stessa
+     * logica economica esistente (totale_eur - costo_totale_eur, dove costo_totale_eur
+     * include costo prodotti + costo spedizione fornitore convertiti al cambio dell'ordine).
+     * Se i costi fornitore sono mancanti o incompleti, restituisce null senza inventare un profitto.
+     */
+    function resolveSingleOrderProfitEur(ord) {
+        if (!ord || typeof ord !== 'object') return null;
+
+        const totEur = parseOptDec(ord.totale_eur);
+        const costEur = parseOptDec(ord.costo_totale_eur);
+        const costUsd = parseOptDec(ord.costo_totale_usd);
+        const prodUsd = parseOptDec(ord.costo_prodotti_usd);
+        const shipUsd = parseOptDec(ord.costo_spedizione_usd);
+        const storedProfit = parseOptDec(ord.profitto_eur);
+        const rate = parseOptDec(ord.cambio_usd_eur);
+
+        const cartLen = Array.isArray(ord.carrello) ? ord.carrello.length : 0;
+        const isFreeOrZeroOrder = totEur !== null && totEur === 0 && cartLen === 0;
+
+        const hasPositiveCostData =
+            (costEur !== null && costEur > 0) ||
+            (costUsd !== null && costUsd > 0) ||
+            (prodUsd !== null && prodUsd > 0) ||
+            (shipUsd !== null && shipUsd > 0);
+
+        // 1. Se costo_totale_eur è valorizzato (> 0, oppure 0 su ordine a zero), il profitto è storedProfit (se coerente) o totale_eur - costo_totale_eur
+        if (costEur !== null && (costEur > 0 || isFreeOrZeroOrder)) {
+            if (storedProfit !== null && totEur !== null && Math.abs(storedProfit - (totEur - costEur)) <= 0.05) {
+                return Number(storedProfit.toFixed(2));
+            }
+            if (totEur !== null) {
+                return Number((totEur - costEur).toFixed(2));
+            }
+            if (storedProfit !== null) {
+                return Number(storedProfit.toFixed(2));
+            }
+        }
+
+        // 2. Se i costi sono presenti in USD ma costo_totale_eur non è ancora valorizzato, calcola tramite il cambio dell'ordine
+        const effectiveCostUsd = (costUsd !== null && costUsd > 0)
+            ? costUsd
+            : (((prodUsd !== null && prodUsd > 0) || (shipUsd !== null && shipUsd > 0))
+                ? Number(((prodUsd || 0) + (shipUsd || 0)).toFixed(2))
+                : null);
+
+        if (effectiveCostUsd !== null && effectiveCostUsd > 0 && totEur !== null) {
+            const effRate = (rate !== null && rate > 0) ? rate : 0.92;
+            const derivedCostEur = Number((effectiveCostUsd * effRate).toFixed(2));
+            return Number((totEur - derivedCostEur).toFixed(2));
+        }
+
+        // 3. Se è presente un profitto esplicito salvato sull'ordine:
+        //    lo mostriamo solo se non coincide banalmente con l'intero ricavo di vendita quando tutti i costi mancano
+        if (storedProfit !== null) {
+            if (hasPositiveCostData || isFreeOrZeroOrder) {
+                return Number(storedProfit.toFixed(2));
+            }
+            if (totEur !== null && totEur > 0 && Math.abs(storedProfit - totEur) > 0.01 && storedProfit < totEur) {
+                return Number(storedProfit.toFixed(2));
+            }
+        }
+
+        return null;
+    }
+    window.resolveSingleOrderProfitEur = resolveSingleOrderProfitEur;
+
     // =========================================================================
     // 0B. FORMATTAZIONE DATI SPEDIZIONE FORNITORE & EXPORT EXCEL
     // =========================================================================
@@ -606,107 +682,140 @@
     }
     window.caricaStatisticheOrdiniSingoli = caricaStatisticheOrdiniSingoli;
 
-    function renderStatisticheOrdiniSingoli(st) {
-        if (!st) return;
-        const setTxt = (id, val) => {
-            const el = document.getElementById(id);
-            if (el) el.textContent = val;
+    function calcolaConteggiOperativiDaLista(list = []) {
+        const rows = Array.isArray(list) ? list : [];
+        const counts = {
+            total_valid: 0,
+            paid: 0,
+            pending_payment: 0,
+            attesa_conferma: 0,
+            in_preparazione: 0,
+            ordinato_fornitore: 0,
+            spedito: 0,
+            consegnato: 0,
+            canceled: 0,
+            refunded: 0
         };
 
-        const totalCount = Number(st.total_count || 0);
-        const activeCount = Number(st.active_count || 0);
-        const canceledCount = Number(st.canceled_count || 0);
-        const refundedCount = Number(st.refunded_count || 0);
-        const excludedCount = Math.max(0, totalCount - activeCount);
+        const seenIds = new Set();
+        for (const r of rows) {
+            if (!r || typeof r !== 'object') continue;
+            const idKey = r.id !== undefined && r.id !== null ? String(r.id) : null;
+            if (idKey) {
+                if (seenIds.has(idKey)) continue;
+                seenIds.add(idKey);
+            }
 
-        setTxt('so-stats-scope-badge', `${activeCount} validi • ${excludedCount} annullati/rimborsati`);
-        setTxt('so-stat-total-count', String(totalCount));
-        setTxt('so-stat-active-pill', `${activeCount} validi`);
-        setTxt('so-stat-total-sub', `${canceledCount} annullati • ${refundedCount} rimborsi`);
+            const rawOrderStatus = String(r.stato_ordine || 'In preparazione').trim();
+            const orderStatusLower = rawOrderStatus.toLowerCase();
+            const isCanceled =
+                orderStatusLower === 'annullato' ||
+                orderStatusLower.includes('annullat') ||
+                orderStatusLower === 'canceled' ||
+                orderStatusLower === 'cancelled';
 
-        const paidObj = st.by_payment_status?.pagati || { count: 0, totale_eur: 0 };
-        const pendingObj = st.by_payment_status?.in_attesa_pagamento || { count: 0, totale_eur: 0 };
-        const refundObj = st.by_payment_status?.rimborsi || { count: 0, totale_eur: 0 };
+            const rawPayStatus = String(r.stato_pagamento || 'Da pagare').trim();
+            const payLower = rawPayStatus.toLowerCase();
+            const isRefunded = payLower === 'rimborso' || payLower.includes('rimbors');
 
-        setTxt('so-stat-revenue', fmtEur(st.fatturato_eur));
-        setTxt(
-            'so-stat-revenue-sub',
-            `Incassato: ${fmtEur(paidObj.totale_eur)} • Da incassare: ${fmtEur(pendingObj.totale_eur)}`
-        );
+            if (isCanceled) {
+                counts.canceled += 1;
+                if (isRefunded) counts.refunded += 1;
+                continue;
+            }
+            if (isRefunded) {
+                counts.refunded += 1;
+                continue;
+            }
 
-        setTxt('so-stat-costs', fmtEur(st.costi_eur));
-        setTxt('so-stat-costs-sub', `Su ${activeCount} ordini validi (costo_totale_eur)`);
+            // Ordine valido (contato una sola volta)
+            counts.total_valid += 1;
 
-        const profitEl = document.getElementById('so-stat-profit');
-        if (profitEl) {
-            const profVal = Number(st.profitto_eur || 0);
-            profitEl.textContent = fmtEur(profVal);
-            profitEl.classList.toggle('text-emerald-400', profVal >= 0);
-            profitEl.classList.toggle('text-rose-400', profVal < 0);
-        }
-        setTxt('so-stat-margin-badge', `${Number(st.margin_pct || 0).toFixed(1).replace('.', ',')}%`);
-
-        const byStatus = st.by_order_status || {};
-        setTxt('so-stat-status-prep', String(st.in_preparazione_count ?? byStatus['In preparazione'] ?? 0));
-        setTxt('so-stat-status-shipped', String(st.spediti_completati_count ?? ((byStatus['Spedito'] || 0) + (byStatus['Consegnato'] || 0))));
-
-        setTxt('so-stat-st-attesa', String(byStatus['In attesa di conferma'] || 0));
-        setTxt('so-stat-st-preparazione', String(byStatus['In preparazione'] || 0));
-        setTxt('so-stat-st-fornitore', String(byStatus['Ordinato al fornitore'] || 0));
-        setTxt('so-stat-st-spedito', String(byStatus['Spedito'] || 0));
-        setTxt('so-stat-st-consegnato', String(byStatus['Consegnato'] || 0));
-        setTxt('so-stat-st-annullato', String(byStatus['Annullato'] || 0));
-
-        const extraBox = document.getElementById('so-stat-order-status-extra');
-        if (extraBox) {
-            const extraEntries = Object.entries(byStatus.other || {}).filter(([, cnt]) => Number(cnt) > 0);
-            if (extraEntries.length > 0) {
-                extraBox.innerHTML = extraEntries
-                    .map(([label, cnt]) => `<div class="flex items-center justify-between"><span>${esc(label)}</span><strong class="font-mono text-white">${Number(cnt)}</strong></div>`)
-                    .join('');
-                extraBox.classList.remove('hidden');
+            // Conteggio Pagati / Da pagare basato sullo stato di pagamento
+            if (payLower === 'pagato' || payLower === 'paid') {
+                counts.paid += 1;
             } else {
-                extraBox.innerHTML = '';
-                extraBox.classList.add('hidden');
+                counts.pending_payment += 1;
+            }
+
+            // Conteggio distribuzione per stato dell'ordine
+            if (orderStatusLower === 'in attesa di conferma') {
+                counts.attesa_conferma += 1;
+            } else if (orderStatusLower === 'in preparazione') {
+                counts.in_preparazione += 1;
+            } else if (orderStatusLower === 'ordinato al fornitore') {
+                counts.ordinato_fornitore += 1;
+            } else if (orderStatusLower === 'spedito') {
+                counts.spedito += 1;
+            } else if (orderStatusLower === 'consegnato') {
+                counts.consegnato += 1;
             }
         }
 
-        setTxt('so-stat-pay-paid-count', String(paidObj.count || 0));
-        setTxt('so-stat-pay-paid-eur', fmtEur(paidObj.totale_eur));
-        setTxt('so-stat-pay-pending-count', String(pendingObj.count || 0));
-        setTxt('so-stat-pay-pending-eur', fmtEur(pendingObj.totale_eur));
-        setTxt('so-stat-pay-refund-count', String(refundObj.count || 0));
-        setTxt('so-stat-pay-refund-eur', fmtEur(refundObj.totale_eur));
+        return counts;
+    }
+    window.calcolaConteggiOperativiDaLista = calcolaConteggiOperativiDaLista;
 
-        const conv = st.by_origin?.LOTTO_CONVERTITO || {};
-        const man = st.by_origin?.MANUALE || {};
-        const site = st.by_origin?.SITO || {};
+    function renderStatisticheOrdiniSingoli(st = null) {
+        const setTxt = (id, val) => {
+            const el = document.getElementById(id);
+            if (el) el.textContent = String(val);
+        };
 
-        setTxt('so-stat-orig-conv-count', `${Number(conv.active_count || 0)} validi`);
-        setTxt('so-stat-orig-conv-rev', fmtEur(conv.fatturato_eur));
-        setTxt('so-stat-orig-conv-sub', `${Number(conv.total_count || 0)} totali • Profitto: ${fmtEur(conv.profitto_eur)}`);
+        const hasLoadedOrdersList = Array.isArray(window.singleOrdersList) && window.singleOrdersList.length > 0;
+        let counts;
 
-        setTxt('so-stat-orig-manual-count', `${Number(man.active_count || 0)} validi`);
-        setTxt('so-stat-orig-manual-rev', fmtEur(man.fatturato_eur));
-        setTxt('so-stat-orig-manual-sub', `${Number(man.total_count || 0)} totali • Profitto: ${fmtEur(man.profitto_eur)}`);
+        if (hasLoadedOrdersList) {
+            counts = calcolaConteggiOperativiDaLista(window.singleOrdersList);
+        } else if (st && typeof st === 'object') {
+            const byStatus = st.by_order_status || {};
+            const paidObj = st.by_payment_status?.pagati || { count: 0 };
+            const pendingObj = st.by_payment_status?.in_attesa_pagamento || { count: 0 };
+            counts = {
+                total_valid: Number(st.active_count || 0),
+                paid: Number(paidObj.count || 0),
+                pending_payment: Number(pendingObj.count || 0),
+                attesa_conferma: Number(byStatus['In attesa di conferma'] || 0),
+                in_preparazione: Number(st.in_preparazione_count ?? byStatus['In preparazione'] ?? 0),
+                ordinato_fornitore: Number(byStatus['Ordinato al fornitore'] || 0),
+                spedito: Number(byStatus['Spedito'] || 0),
+                consegnato: Number(byStatus['Consegnato'] || 0),
+                canceled: Number(st.canceled_count || 0),
+                refunded: Number(st.refunded_count || 0)
+            };
+        } else {
+            counts = calcolaConteggiOperativiDaLista([]);
+        }
 
-        const siteRow = document.getElementById('so-stat-orig-site-row');
-        if (siteRow) {
-            if (Number(site.total_count || 0) > 0) {
-                setTxt('so-stat-orig-site-count', `${Number(site.active_count || 0)} validi`);
-                setTxt('so-stat-orig-site-rev', fmtEur(site.fatturato_eur));
-                setTxt('so-stat-orig-site-sub', `${Number(site.total_count || 0)} totali • Profitto: ${fmtEur(site.profitto_eur)}`);
-                siteRow.classList.remove('hidden');
+        setTxt('so-stat-total-valid', counts.total_valid);
+        setTxt('so-stat-pay-paid-count', counts.paid);
+        setTxt('so-stat-pay-pending-count', counts.pending_payment);
+        setTxt('so-stat-st-attesa', counts.attesa_conferma);
+        setTxt('so-stat-st-preparazione', counts.in_preparazione);
+        setTxt('so-stat-st-fornitore', counts.ordinato_fornitore);
+        setTxt('so-stat-st-spedito', counts.spedito);
+        setTxt('so-stat-st-consegnato', counts.consegnato);
+
+        const excludedBadge = document.getElementById('so-stats-excluded-badge');
+        if (excludedBadge) {
+            if (counts.canceled > 0 || counts.refunded > 0) {
+                const parts = [];
+                if (counts.canceled > 0) parts.push(`${counts.canceled} annullat${counts.canceled === 1 ? 'o' : 'i'}`);
+                if (counts.refunded > 0) parts.push(`${counts.refunded} rimborsat${counts.refunded === 1 ? 'o' : 'i'}`);
+                excludedBadge.textContent = `Esclusi dal totale: ${parts.join(' • ')}`;
+                excludedBadge.classList.remove('hidden');
             } else {
-                siteRow.classList.add('hidden');
+                excludedBadge.textContent = '';
+                excludedBadge.classList.add('hidden');
             }
         }
     }
+    window.renderStatisticheOrdiniSingoli = renderStatisticheOrdiniSingoli;
 
     async function caricaOrdiniSingoli() {
         const tbody = document.getElementById('single-orders-table-body');
         if (tbody) {
-            tbody.innerHTML = `<tr><td colspan="4" class="px-6 py-12 text-center text-white/40 text-xs">Caricamento ordini singoli in corso...</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="5" class="px-6 py-12 text-center text-white/40 text-xs">Caricamento ordini singoli in corso...</td></tr>`;
         }
         try {
             const res = await fetch('/api/admin/single-orders', { headers: getHeaders(false) });
@@ -718,13 +827,14 @@
                     `<strong>Impossibile caricare gli ordini singoli:</strong> ${esc(data.error || 'Errore sconosciuto')}`
                 );
                 if (tbody) {
-                    tbody.innerHTML = `<tr><td colspan="4" class="px-6 py-12 text-center text-rose-400 text-xs font-bold">${esc(data.error || 'Errore caricamento')}</td></tr>`;
+                    tbody.innerHTML = `<tr><td colspan="5" class="px-6 py-12 text-center text-rose-400 text-xs font-bold">${esc(data.error || 'Errore caricamento')}</td></tr>`;
                 }
                 return;
             }
             setSystemAlert('single-orders-system-alert', 'single-orders-system-alert-text', '');
             window.singleOrdersList = Array.isArray(data.orders) ? data.orders : [];
             renderOrdiniSingoli();
+            renderStatisticheOrdiniSingoli(window.singleOrdersStats);
         } catch (err) {
             setSystemAlert(
                 'single-orders-system-alert',
@@ -771,7 +881,7 @@
         }
 
         if (list.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="4" class="px-6 py-12 text-center text-white/40 text-xs font-medium">Nessun ordine singolo trovato con i filtri correnti.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="5" class="px-6 py-12 text-center text-white/40 text-xs font-medium">Nessun ordine singolo trovato con i filtri correnti.</td></tr>`;
             return;
         }
 
@@ -779,6 +889,10 @@
             .map((ord) => {
                 const numLabel = formatOrderNumberDisplay(ord);
                 const fullName = `${ord.cliente_nome || ''} ${ord.cliente_cognome || ''}`.trim() || 'Cliente';
+                const profitVal = resolveSingleOrderProfitEur(ord);
+                const profitHtml = profitVal === null
+                    ? `<span class="text-xs font-medium text-white/35 font-mono tabular-nums" title="Costi fornitore non inseriti">—</span>`
+                    : `<span class="text-sm font-bold ${profitVal >= 0 ? 'text-emerald-400/90' : 'text-rose-400/90'} font-mono tabular-nums">${fmtEur(profitVal)}</span>`;
 
                 return `
                 <tr class="hover:bg-white/[0.03] transition-colors">
@@ -790,6 +904,9 @@
                     </td>
                     <td class="px-6 py-4 align-middle whitespace-nowrap">
                         <span class="text-sm font-extrabold text-white font-mono tabular-nums">${fmtEur(ord.totale_eur)}</span>
+                    </td>
+                    <td class="px-6 py-4 align-middle whitespace-nowrap">
+                        ${profitHtml}
                     </td>
                     <td class="px-6 py-4 align-middle text-right">
                         <div class="inline-flex flex-wrap items-center justify-end gap-1.5 ml-auto">
@@ -1056,7 +1173,8 @@
             setVal('so-costo-prodotti-usd', Number(orderData.costo_prodotti_usd || 0).toFixed(2));
             setVal('so-costo-spedizione-usd', Number(orderData.costo_spedizione_usd || 0).toFixed(2));
             setVal('so-costo-totale-eur', Number(orderData.costo_totale_eur || 0).toFixed(2));
-            setVal('so-profitto-eur', Number(orderData.profitto_eur || 0).toFixed(2));
+            const resolvedModalProfit = resolveSingleOrderProfitEur(orderData);
+            setVal('so-profitto-eur', resolvedModalProfit !== null ? resolvedModalProfit.toFixed(2) : '');
 
             currentSingleOrderItems = Array.isArray(orderData.carrello)
                 ? JSON.parse(JSON.stringify(orderData.carrello))

@@ -468,9 +468,14 @@ function normalizzaCategoria(categoria, customSettings = null) {
     "retrò": "Retro",
     "kit allenamento": "Kit Allenamento",
     "tuta": "Tuta",
+    "tuta mezza zip": "Tuta Mezza zip",
+    "tute zip intera": "Tute Zip intera",
+    "tuta zip intera": "Tute Zip intera",
     "polo": "Polo",
-    "smanicato": "Smanicato",
-    "smanicati": "Smanicato",
+    "smanicato": "Smanicati",
+    "smanicati": "Smanicati",
+    "antivento": "Antivento",
+    "pantaloncini": "Pantaloncini",
     "maniche lunghe": "Maniche Lunghe",
     "manica lunga": "Maniche Lunghe",
     "kit bambino": "Kit Bambino",
@@ -4435,6 +4440,7 @@ function buildProductMediaKeys(product) {
   const keys = [];
   if (product && product.id !== undefined && product.id !== null && String(product.id).trim() !== '') {
     keys.push(`id:${String(product.id).trim()}`);
+    return keys;
   }
   if (product && product.legacy_id !== undefined && product.legacy_id !== null && String(product.legacy_id).trim() !== '') {
     keys.push(`legacy:${String(product.legacy_id).trim()}`);
@@ -5022,18 +5028,12 @@ let productsCountCache = null;
 
 function buildNormalizedProductsList(data, mediaRegistry = null) {
   return (Array.isArray(data) ? data : []).map(p => {
-    let target = p.target;
+    let target = (p.target || '').toString().trim();
     let categoria = normalizzaCategoria(p.categoria);
-    if (categoria === "Kit" && (p.categoria === "Kit Bambino" || target === "Bambino")) {
+    if (p.categoria === "Kit Bambino" || categoria === "Kit Bambino" || target.toLowerCase() === "bambino") {
       target = "Bambino";
-    }
-    if (!target) {
-      const textToCheck = `${p.squadra || ''} ${p.versione || ''} ${p.categoria || ''}`.toLowerCase();
-      if (textToCheck.includes('kids') || textToCheck.includes('bambino') || textToCheck.includes('child') || textToCheck.includes('youth')) {
-        target = "Bambino";
-      } else {
-        target = "Adulto";
-      }
+    } else {
+      target = "Adulto";
     }
 
     const mediaEntry = getMediaEntryForProduct(p, mediaRegistry);
@@ -5290,6 +5290,7 @@ async function getAllProductsFromSupabase(supabase, perfCtx = null) {
         .from('products')
         .select('*')
         .order('legacy_id', { ascending: true })
+        .order('id', { ascending: true })
         .range(rangeStart, rangeEnd);
 
       if (error) {
@@ -5312,7 +5313,8 @@ async function getAllProductsFromSupabase(supabase, perfCtx = null) {
 
     // Popola productsCacheData solo dopo caricamento completo riuscito e non invalidato nel frattempo
     if (myGen === productsCacheGeneration && allProductsRaw.length > 0) {
-      const normalizedProducts = buildNormalizedProductsList(allProductsRaw);
+      const mediaRegistry = await getProductMediaRegistry(supabase);
+      const normalizedProducts = buildNormalizedProductsList(allProductsRaw, mediaRegistry);
       productsCacheData = {
         responseJson: { success: true, source: 'supabase', products: normalizedProducts },
         rawProducts: allProductsRaw,
@@ -13295,7 +13297,7 @@ function normalizzaNomeSquadraServer(str) {
   if (!str) return '';
   return str.toLowerCase()
     .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-    .replace(/[\.\-_]/g, ' ')
+    .replace(/[\.\-_'’]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }

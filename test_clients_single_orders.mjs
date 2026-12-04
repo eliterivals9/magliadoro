@@ -1689,19 +1689,45 @@ test('12. Frontend copiaDatiSpedizioneOrdineSingolo and scaricaExcelOrdineSingol
     }
   ];
 
-  // Verifica rendering tabella principale minimal a 4 colonne
+  // Verifica rendering tabella principale minimal a 5 colonne (Numero Ordine, Cliente, Vendita, Profitto, Azioni)
   sandbox.window.renderOrdiniSingoli();
   const html = mockTbody.innerHTML;
   const tdMatches = html.match(/<td\b/g) || [];
-  assert.equal(tdMatches.length, 4, 'La riga deve avere esattamente 4 colonne');
+  assert.equal(tdMatches.length, 5, 'La riga deve avere esattamente 5 colonne');
   assert.equal(html.includes('SING-00077'), true);
   assert.equal(html.includes('Mario Rossi'), true);
   assert.equal(html.includes('€45,50'), true);
+  assert.equal(html.includes('€27,30'), true);
+  assert.equal(html.includes('text-emerald-400/90'), true);
   assert.equal(html.includes('<span>Excel cliente</span>'), true);
   assert.equal(html.includes('<span>Excel fornitore</span>'), true);
   assert.equal(html.includes('<span>Copia spedizione</span>'), true);
   assert.equal(html.includes('<span>Modifica</span>'), true);
   assert.equal(html.includes('<span>Elimina</span>'), true);
+
+  // Verifica corrispondenza esatta con il profitto nel dettaglio dell'ordine
+  assert.equal(sandbox.window.resolveSingleOrderProfitEur(sandbox.window.singleOrdersList[0]), 27.3);
+
+  // Verifica gestione ordini con costi mancanti: non deve inventare un profitto pari all'intero ricavo
+  const orderMissingCosts = {
+    id: 78,
+    order_number: 'SING-00078',
+    cliente_nome: 'Laura',
+    cliente_cognome: 'Bianchi',
+    totale_eur: 60.0,
+    costo_prodotti_usd: 0,
+    costo_spedizione_usd: 0,
+    costo_totale_usd: 0,
+    costo_totale_eur: 0,
+    profitto_eur: 60.0,
+    carrello: [{ squadra: 'Inter Home', taglia: 'M', quantita: 2, prezzo: 30 }]
+  };
+  assert.equal(sandbox.window.resolveSingleOrderProfitEur(orderMissingCosts), null);
+  sandbox.window.singleOrdersList.push(orderMissingCosts);
+  sandbox.window.renderOrdiniSingoli();
+  assert.equal(mockTbody.innerHTML.includes('title="Costi fornitore non inseriti">—</span>'), true);
+  sandbox.window.singleOrdersList.pop();
+  sandbox.window.renderOrdiniSingoli();
 
   // Verifica assenza delle informazioni secondarie dalla tabella principale
   assert.equal(html.includes('3400001122'), false);
@@ -1711,7 +1737,6 @@ test('12. Frontend copiaDatiSpedizioneOrdineSingolo and scaricaExcelOrdineSingol
   assert.equal(html.includes('Fiorentina Home'), false);
   assert.equal(html.includes('TRK-HIDDEN-777'), false);
   assert.equal(html.includes('€18,20'), false);
-  assert.equal(html.includes('€27,30'), false);
   assert.equal(html.includes('Convertito'), false);
   assert.equal(html.includes('Scheda'), false);
 
@@ -1919,4 +1944,119 @@ test('13. GET /api/admin/single-orders/:id/excel-fornitore reuses original lot e
   const custCd = custRes.headers.get('content-disposition') || '';
   assert.equal(custCd.includes('filename="Ordine Giancanio Cervellino.xlsx"'), true);
 });
+
+test('14. Riquadro STATISTICHE ORDINI SINGOLI displays only operational order counts and status distribution with zero economic KPIs', () => {
+  const html = fs.readFileSync('./admin/index.html', 'utf8');
+  const startIdx = html.indexOf('id="single-orders-stats-panel"');
+  assert.ok(startIdx > 0, 'Il pannello #single-orders-stats-panel deve esistere in admin/index.html');
+  const endIdx = html.indexOf('<!-- Filtri e Ricerca Ordini Singoli -->', startIdx);
+  assert.ok(endIdx > startIdx);
+  const panelHtml = html.slice(startIdx, endIdx);
+
+  // 1. Verifica presenza delle card operative richieste
+  assert.equal(panelHtml.includes('id="so-stat-total-valid"'), true);
+  assert.equal(panelHtml.includes('id="so-stat-pay-paid-count"'), true);
+  assert.equal(panelHtml.includes('id="so-stat-pay-pending-count"'), true);
+  assert.equal(panelHtml.includes('id="so-stat-st-attesa"'), true);
+  assert.equal(panelHtml.includes('id="so-stat-st-preparazione"'), true);
+  assert.equal(panelHtml.includes('id="so-stat-st-fornitore"'), true);
+  assert.equal(panelHtml.includes('id="so-stat-st-spedito"'), true);
+  assert.equal(panelHtml.includes('id="so-stat-st-consegnato"'), true);
+
+  // 2. Verifica assenza totale di statistiche economiche, fatturato, costi, profitti, margini o grafici nel riquadro statistiche
+  const lowerPanel = panelHtml.toLowerCase();
+  assert.equal(lowerPanel.includes('fatturato'), false);
+  assert.equal(lowerPanel.includes('costi fornitor'), false);
+  assert.equal(lowerPanel.includes('profitto'), false);
+  assert.equal(lowerPanel.includes('margine'), false);
+  assert.equal(lowerPanel.includes('€'), false);
+
+  // 3. Verifica regole di conteggio in renderStatisticheOrdiniSingoli e calcolaConteggiOperativiDaLista
+  const code = fs.readFileSync('./admin/single_orders.js', 'utf8');
+  const domElements = {};
+  const makeEl = () => ({
+    textContent: '',
+    className: 'hidden',
+    classList: {
+      add(cls) {
+        const set = new Set(this._owner.className.split(/\s+/).filter(Boolean));
+        set.add(cls);
+        this._owner.className = Array.from(set).join(' ');
+      },
+      remove(cls) {
+        const set = new Set(this._owner.className.split(/\s+/).filter(Boolean));
+        set.delete(cls);
+        this._owner.className = Array.from(set).join(' ');
+      }
+    }
+  });
+  for (const id of [
+    'so-stat-total-valid',
+    'so-stat-pay-paid-count',
+    'so-stat-pay-pending-count',
+    'so-stat-st-attesa',
+    'so-stat-st-preparazione',
+    'so-stat-st-fornitore',
+    'so-stat-st-spedito',
+    'so-stat-st-consegnato',
+    'so-stats-excluded-badge'
+  ]) {
+    const el = makeEl();
+    el.classList._owner = el;
+    domElements[id] = el;
+  }
+
+  const sandbox = {
+    console,
+    Date,
+    Number,
+    String,
+    Array,
+    JSON,
+    Math,
+    Promise,
+    Set,
+    Map,
+    URLSearchParams,
+    encodeURIComponent,
+    decodeURIComponent,
+    setTimeout,
+    clearTimeout,
+    document: {
+      getElementById: (id) => domElements[id] || null,
+      querySelector: () => null
+    },
+    window: { showToast: () => {} }
+  };
+
+  vm.runInNewContext(code, sandbox);
+
+  // Simuliamo ordini da public.single_orders (incluso un duplicato con stesso ID da ignorare, un ordine annullato e uno rimborsato)
+  sandbox.window.singleOrdersList = [
+    { id: 1, order_number: 'SING-00001', origine: 'MANUALE', stato_pagamento: 'Pagato', stato_ordine: 'In attesa di conferma' },
+    { id: 2, order_number: 'SING-00002', origine: 'LOTTO_CONVERTITO', source_order_id: 801, stato_pagamento: 'Pagato', stato_ordine: 'In preparazione' },
+    { id: 2, order_number: 'SING-00002', origine: 'LOTTO_CONVERTITO', source_order_id: 801, stato_pagamento: 'Pagato', stato_ordine: 'In preparazione' }, // duplicato ID=2 non deve essere contato due volte
+    { id: 3, order_number: 'SING-00003', origine: 'MANUALE', stato_pagamento: 'Da pagare', stato_ordine: 'In preparazione' },
+    { id: 4, order_number: 'SING-00004', origine: 'MANUALE', stato_pagamento: 'Pagato', stato_ordine: 'Ordinato al fornitore' },
+    { id: 5, order_number: 'SING-00005', origine: 'LOTTO_CONVERTITO', source_order_id: 802, stato_pagamento: 'Pagato', stato_ordine: 'Spedito' },
+    { id: 6, order_number: 'SING-00006', origine: 'MANUALE', stato_pagamento: 'Da pagare', stato_ordine: 'Consegnato' },
+    { id: 7, order_number: 'SING-00007', origine: 'MANUALE', stato_pagamento: 'Pagato', stato_ordine: 'Annullato' }, // escluso
+    { id: 8, order_number: 'SING-00008', origine: 'MANUALE', stato_pagamento: 'Rimborso', stato_ordine: 'In preparazione' } // escluso
+  ];
+
+  sandbox.window.renderStatisticheOrdiniSingoli();
+
+  assert.equal(domElements['so-stat-total-valid'].textContent, '6');
+  assert.equal(domElements['so-stat-pay-paid-count'].textContent, '4');
+  assert.equal(domElements['so-stat-pay-pending-count'].textContent, '2');
+  assert.equal(domElements['so-stat-st-attesa'].textContent, '1');
+  assert.equal(domElements['so-stat-st-preparazione'].textContent, '2');
+  assert.equal(domElements['so-stat-st-fornitore'].textContent, '1');
+  assert.equal(domElements['so-stat-st-spedito'].textContent, '1');
+  assert.equal(domElements['so-stat-st-consegnato'].textContent, '1');
+  assert.equal(domElements['so-stats-excluded-badge'].className.includes('hidden'), false);
+  assert.equal(domElements['so-stats-excluded-badge'].textContent.includes('1 annullato'), true);
+  assert.equal(domElements['so-stats-excluded-badge'].textContent.includes('1 rimborsato'), true);
+});
+
 

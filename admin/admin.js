@@ -1757,6 +1757,7 @@ async function caricaProdotti(force = false) {
                 .from('products')
                 .select('*')
                 .order('legacy_id', { ascending: true })
+                .order('id', { ascending: true })
                 .range(rangeStart, rangeEnd);
             
             if (error) {
@@ -15910,7 +15911,9 @@ async function calcolaESituazioneEconomica() {
             if (isSped) return;
             const q = parseInt(prod.quantita, 10) || 1;
             totArticoli += q;
-            const matchedCatalogEco = prodListEco.find(p => (prod.id && String(p.id) === String(prod.id)) || (prod.legacy_id && String(p.legacy_id) === String(prod.legacy_id))) || null;
+            const matchedCatalogEco = (prod.id ? prodListEco.find(p => p && String(p.id) === String(prod.id)) : null) ||
+                                      (prod.legacy_id ? prodListEco.find(p => p && String(p.legacy_id) === String(prod.legacy_id)) : null) ||
+                                      null;
             const mult = getItemShippingMultiplierClient(prod, matchedCatalogEco);
             if (mult > 0) {
                 physicalShippingPcs += q;
@@ -18118,8 +18121,16 @@ function getCategorieAssociateFiltro(filtro) {
         const found = categorieEsistenti.filter(c => c.toLowerCase().includes('allenamento') || c.toLowerCase().includes('training'));
         return found.length > 0 ? found : ['Kit Allenamento'];
     }
+    if (nomeFiltro.includes('mezza zip')) {
+        const found = categorieEsistenti.filter(c => c.toLowerCase().includes('mezza zip'));
+        return found.length > 0 ? found : ['Tuta Mezza zip'];
+    }
+    if (nomeFiltro.includes('zip intera')) {
+        const found = categorieEsistenti.filter(c => c.toLowerCase().includes('zip intera'));
+        return found.length > 0 ? found : ['Tute Zip intera'];
+    }
     if (nomeFiltro.includes('tuta') || nomeFiltro.includes('tute') || idFiltro.includes('tuta')) {
-        const found = categorieEsistenti.filter(c => c.toLowerCase().includes('tuta') || c.toLowerCase().includes('tute'));
+        const found = categorieEsistenti.filter(c => c.toLowerCase() === 'tuta' || c.toLowerCase() === 'tute');
         return found.length > 0 ? found : ['Tuta'];
     }
     if (nomeFiltro.includes('polo') || idFiltro.includes('polo')) {
@@ -18128,7 +18139,7 @@ function getCategorieAssociateFiltro(filtro) {
     }
     if (nomeFiltro.includes('smanicato') || nomeFiltro.includes('smanicati') || idFiltro.includes('smanicato')) {
         const found = categorieEsistenti.filter(c => c.toLowerCase().includes('smanicat'));
-        return found.length > 0 ? found : ['Smanicato'];
+        return found.length > 0 ? found : ['Smanicati'];
     }
     if (nomeFiltro.includes('maniche lunghe') || nomeFiltro === 'manica lunga' || idFiltro.includes('maniche_lunghe')) {
         const found = categorieEsistenti.filter(c => c.toLowerCase().includes('maniche lunghe') || c.toLowerCase().includes('manica'));
@@ -18148,29 +18159,31 @@ function getCategorieAssociateFiltro(filtro) {
 
 function getCategorieTargetFiltro(filtro) {
     if (!filtro) return [];
-    if (Array.isArray(filtro.categorieTarget)) {
-        return filtro.categorieTarget;
-    }
-
-    // Deduzione retrocompatibile da filtri legacy o categorie_associate
-    const categorieEsistenti = (window.appSettings?.categorie || []).map(c => c.nome).filter(Boolean);
     const nomeFiltro = (filtro.nome || '').toLowerCase().trim();
     const idFiltro = (filtro.id || '').toLowerCase().trim();
+    const categorieEsistenti = (window.appSettings?.categorie || []).map(c => c.nome).filter(Boolean);
 
     if (nomeFiltro === 'tutti' || nomeFiltro === 'tutto' || idFiltro === 'fil_tutti') {
         return categorieEsistenti.map(cat => ({ categoria: cat, target: ['Adulto', 'Bambino'] }));
     }
 
     if (nomeFiltro.includes('bambino') || idFiltro.includes('bambino')) {
-        return [{ categoria: 'Kit', target: ['Bambino'] }];
+        const cats = categorieEsistenti.length > 0 ? categorieEsistenti : ['Kit'];
+        return cats.map(cat => ({ categoria: cat, target: ['Bambino'] }));
     }
 
-    if (nomeFiltro.includes('portiere') || idFiltro.includes('portiere')) {
-        return [{ categoria: 'Portiere', target: ['Adulto', 'Bambino'] }];
+    if (Array.isArray(filtro.categorieTarget) && filtro.categorieTarget.length > 0) {
+        if (filtro.targetRestrictionExplicit === true) {
+            return filtro.categorieTarget;
+        }
+        return filtro.categorieTarget.map(ct => ({
+            categoria: ct.categoria,
+            target: ['Adulto', 'Bambino']
+        }));
     }
 
     const associate = getCategorieAssociateFiltro(filtro);
-    return associate.map(cat => ({ categoria: cat, target: ['Adulto'] }));
+    return associate.map(cat => ({ categoria: cat, target: ['Adulto', 'Bambino'] }));
 }
 
 function apriModalModificaFiltroCatalogo(idOrIndex) {
@@ -18307,6 +18320,7 @@ async function salvaModificaFiltroCatalogo() {
 
     filtro.categorieTarget = nuoveCategorieTarget;
     filtro.categorie_associate = Array.from(categorieAssociateSet);
+    filtro.targetRestrictionExplicit = nuoveCategorieTarget.some(ct => !Array.isArray(ct.target) || ct.target.length < 2);
 
     chiudiModalModificaFiltroCatalogo();
 

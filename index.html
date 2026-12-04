@@ -15748,11 +15748,30 @@ body {
         }
         window.chiudiZoomImmagine = chiudiZoomImmagine;
 
+        function trovaProdottoInCatalogo(idProdotto, legacyIdProdotto, listaCustom = null) {
+            const lista = Array.isArray(listaCustom)
+                ? listaCustom
+                : (Array.isArray(window.databaseProdotti) ? window.databaseProdotti : (typeof databaseProdotti !== 'undefined' && Array.isArray(databaseProdotti) ? databaseProdotti : []));
+            if (!Array.isArray(lista) || lista.length === 0) return null;
+            const idStr = idProdotto !== undefined && idProdotto !== null ? String(idProdotto).trim() : '';
+            if (idStr) {
+                const matchById = lista.find(p => p && p.id !== undefined && p.id !== null && String(p.id).trim() === idStr);
+                if (matchById) return matchById;
+            }
+            const legacyStr = legacyIdProdotto !== undefined && legacyIdProdotto !== null ? String(legacyIdProdotto).trim() : '';
+            if (legacyStr) {
+                const matchByLegacy = lista.find(p => p && p.legacy_id !== undefined && p.legacy_id !== null && String(p.legacy_id).trim() === legacyStr);
+                if (matchByLegacy) return matchByLegacy;
+            }
+            return null;
+        }
+        window.trovaProdottoInCatalogo = trovaProdottoInCatalogo;
+
         function ottieniGalleriaProdottoDaCatalogo(idProdotto, legacyIdProdotto, fallbackSrc, title) {
             const lista = Array.isArray(window.databaseProdotti) ? window.databaseProdotti : (typeof databaseProdotti !== 'undefined' && Array.isArray(databaseProdotti) ? databaseProdotti : []);
             let prod = null;
             if (idProdotto || legacyIdProdotto) {
-                prod = lista.find(p => (idProdotto && String(p.id) === String(idProdotto)) || (legacyIdProdotto && String(p.legacy_id) === String(legacyIdProdotto))) || null;
+                prod = trovaProdottoInCatalogo(idProdotto, legacyIdProdotto, lista);
             }
             if (!prod && fallbackSrc) {
                 const cleanFallback = String(fallbackSrc).split('#')[0];
@@ -16984,29 +17003,36 @@ body {
                     return match.nome;
                 }
             }
-            
+
+            // Categorie canoniche specifiche da preservare sempre senza accorpamenti distruttivi
+            if (lower === 'tuta mezza zip') return 'Tuta Mezza zip';
+            if (lower === 'tute zip intera' || lower === 'tuta zip intera') return 'Tute Zip intera';
+            if (lower === 'tuta' || lower === 'tute') return 'Tuta';
+            if (lower === 'kit bambino' || lower === 'bambino') return 'Kit Bambino';
+            if (lower === 'smanicati' || lower === 'smanicato') return 'Smanicati';
+            if (lower === 'maniche lunghe' || lower === 'manica lunga') return 'Maniche Lunghe';
+            if (lower === 'antivento') return 'Antivento';
+            if (lower === 'pantaloncini') return 'Pantaloncini';
+            if (lower === 'polo') return 'Polo';
             if (lower === 'calzettoni' || lower === 'calze' || lower.includes('calzetton') || lower.includes('calze') || lower.includes('socks')) {
                 return 'Calzettoni';
             }
-            if (lower === 'retro' || lower === 'retrò' || lower.includes('retrò') || lower.includes('retro') || lower.includes('vintage') || lower.includes('storica') || lower.includes('commemorativa')) {
+            if (lower === 'retro' || lower === 'retrò' || lower === 'maglie retro') {
                 return 'Retro';
             }
-            if (lower === 'kit allenamento' || lower === 'kit_allenamento' || lower.includes('allenamento') || lower.includes('training')) {
+            if (lower === 'kit allenamento' || lower === 'kit_allenamento' || lower === 'allenamento' || lower === 'kit training') {
                 return 'Kit Allenamento';
             }
-            if (lower === 'tuta' || lower === 'tute' || lower.includes('tuta') || lower.includes('tracksuit')) {
-                return 'Tuta';
-            }
-            if (lower === 'player' || lower.includes('player') || lower.includes('giocatore')) {
+            if (lower === 'player' || lower === 'versione player' || lower === 'player version') {
                 return 'Player';
             }
-            if (lower === 'fan' || lower.includes('fan') || lower.includes('tifoso')) {
+            if (lower === 'fan' || lower === 'versione fan' || lower === 'fan version') {
                 return 'Fan';
             }
-            if (lower === 'portiere' || lower.includes('portiere') || lower.includes('goalkeeper') || lower === 'gk' || lower.includes('keeper')) {
+            if (lower === 'portiere' || lower === 'kit portiere' || lower === 'goalkeeper' || lower === 'gk') {
                 return 'Portiere';
             }
-            if (lower === 'kit' || lower === 'completo' || (lower.includes('kit') && !lower.includes('bambino') && !lower.includes('portiere')) || lower.includes('completo')) {
+            if (lower === 'kit' || lower === 'completo' || lower === 'kit completi' || lower === 'kit club') {
                 return 'Kit';
             }
             
@@ -17245,7 +17271,7 @@ body {
                     if (cat === 'nazionali' || cat === 'nazionale') {
                         _nazionaliTeamsSet.add(norm);
                         _nazionaliTeamsSet.add(norm2);
-                    } else if (cat === 'club') {
+                    } else {
                         _clubTeamsSet.add(norm);
                         _clubTeamsSet.add(norm2);
                     }
@@ -17381,6 +17407,7 @@ body {
                             if (result && result.success && Array.isArray(result.products) && result.products.length > 0) {
                                 databaseProdotti.length = 0;
                                 result.products.forEach(p => {
+                                    p._rawCategoria = p.categoria;
                                     p.categoria = normalizzaCategoria(p.categoria);
                                     if (p.squadra && p.squadra.trim().toUpperCase() === 'PSG') {
                                         p.squadra = 'Paris Saint-Germain';
@@ -17677,7 +17704,7 @@ body {
                 }
             });
 
-            // Ensure category fields exist for legacy objects and normalize
+            // Ensure category fields exist for legacy objects and normalize without overwriting explicit admin sections
             publicTeams.forEach(t => {
                 if (!t.categoria) {
                     if (t.sezione === "Club" || t.sezione === "Nazionali" || t.sezione === "NBA") {
@@ -17687,9 +17714,9 @@ body {
                         t.categoria = "Club"; // default fallback
                     }
                 }
-                if (!t.sezione || t.sezione === "Club" || t.sezione === "Nazionali" || t.sezione === "NBA" || t.sezione === "Generale") {
+                if (!t.sezione || t.sezione === "Generale" || (t.categoria === "Club" && t.sezione === "Club") || (t.categoria === "NBA" && t.sezione === "NBA")) {
                     if (t.categoria === "Club") t.sezione = "Altri Club";
-                    else if (t.categoria === "Nazionali") t.sezione = "Europa";
+                    else if (t.categoria === "Nazionali") t.sezione = "Nazionali";
                     else if (t.categoria === "NBA") t.sezione = "Eastern Conference";
                     else t.sezione = "Generale";
                 }
@@ -17724,6 +17751,7 @@ body {
         "Liga MX",
         "USA MLS",
         "Brasileirao",
+        "Japan Series",
         "J-League",
         "Saudi League",
         "Altri Club"
@@ -17734,7 +17762,8 @@ body {
         "Nord America",
         "Africa",
         "Asia",
-        "Oceania"
+        "Oceania",
+        "Nazionali"
     ],
     "NBA": [
         "Eastern Conference",
@@ -19915,6 +19944,8 @@ for (const cat in hierarchy) {
                 "Saudi League",
                 "Saudi Pro League",
                 "Liga MX",
+                "Japan Series",
+                "J-League",
                 "Altri Club"
             ];
 
@@ -19938,7 +19969,7 @@ for (const cat in hierarchy) {
             };
 
             const legheDisponibili = Object.keys(conteggiLeghe)
-                .filter(l => conteggiLeghe[l] > 0 && !l.toLowerCase().includes('japan') && !l.toLowerCase().includes('j-league'))
+                .filter(l => conteggiLeghe[l] > 0)
                 .sort((a, b) => {
                     const isALast = a.toLowerCase().includes("altri") || a.toLowerCase().includes("other");
                     const isBLast = b.toLowerCase().includes("altri") || b.toLowerCase().includes("other");
@@ -20047,6 +20078,7 @@ for (const cat in hierarchy) {
         }
 
         function apriTuttiGliArticoliClub() {
+            window.ambitoCatalogoCorrente = 'club';
             modalitaClubCorrente = 'tutti-gli-articoli';
             squadraSelezionata = 'tutti_club';
             filtroLegaDinamicoClub = 'tutte';
@@ -20109,6 +20141,7 @@ for (const cat in hierarchy) {
         window.apriTuttiGliArticoliClub = apriTuttiGliArticoliClub;
 
         function selezionaLegaClubInSidebar(nomeLega) {
+            window.ambitoCatalogoCorrente = 'club';
             modalitaClubCorrente = 'griglia-club';
             legaClubSelezionata = nomeLega;
 
@@ -20319,6 +20352,7 @@ for (const cat in hierarchy) {
         window.filtraClubInGriglia = filtraClubInGriglia;
 
         function apriProdottiSquadra(nomeSquadra) {
+            window.ambitoCatalogoCorrente = 'club';
             modalitaClubCorrente = 'prodotti-club';
             squadraSelezionata = nomeSquadra;
             paginaCorrenteCatalogo = 1;
@@ -20871,11 +20905,10 @@ for (const cat in hierarchy) {
                         ? databaseProdotti.filter(p => isProdottoValidoPubblico(p) && isNazionale(p.squadra)).length
                         : (typeof window.totaleArticoliNazionali === 'number' ? window.totaleArticoliNazionali : 0)));
 
-            // Raggruppa per sezione / confederazione
+            // Raggruppa per sezione / confederazione assegnata dall'Admin
             const conteggiCategorie = {};
             nazionali.forEach(n => {
                 let sez = n.sezione || 'Altre Nazioni';
-                if (sez === 'Nazionali') sez = 'Europa';
                 conteggiCategorie[sez] = (conteggiCategorie[sez] || 0) + 1;
             });
 
@@ -20886,6 +20919,7 @@ for (const cat in hierarchy) {
                 "Africa",
                 "Asia",
                 "Oceania",
+                "Nazionali",
                 "Altre Nazioni",
                 "Altre Nazionali"
             ];
@@ -20911,6 +20945,7 @@ for (const cat in hierarchy) {
                 "Africa": "🌍",
                 "Asia": "🌏",
                 "Oceania": "🌏",
+                "Nazionali": "🏳️",
                 "Altre Nazioni": "⚽",
                 "Altre Nazionali": "⚽"
             };
@@ -20995,6 +21030,7 @@ for (const cat in hierarchy) {
         }
 
         function apriTuttiGliArticoliNazionali() {
+            window.ambitoCatalogoCorrente = 'nazionali';
             modalitaNazionaliCorrente = 'tutti-gli-articoli';
             squadraSelezionata = 'tutte_nazionali';
             filtroCategoriaDinamicoNazionali = 'tutte';
@@ -21044,6 +21080,7 @@ for (const cat in hierarchy) {
         window.apriTuttiGliArticoliNazionali = apriTuttiGliArticoliNazionali;
 
         function selezionaCategoriaNazionaliInSidebar(nomeCat) {
+            window.ambitoCatalogoCorrente = 'nazionali';
             modalitaNazionaliCorrente = 'griglia-nazionali';
             categoriaNazionaliSelezionata = nomeCat;
 
@@ -21089,7 +21126,6 @@ for (const cat in hierarchy) {
             }
             let res = nazionali.filter(t => {
                 let s = t.sezione || 'Altre Nazioni';
-                if (s === 'Nazionali') s = 'Europa';
                 return s.toLowerCase() === key;
             });
             _continentTeamsMapCache.set(key, res);
@@ -21240,6 +21276,7 @@ for (const cat in hierarchy) {
         window.filtraNazionaliInGriglia = filtraNazionaliInGriglia;
 
         function apriProdottiNazionale(nomeNazionale) {
+            window.ambitoCatalogoCorrente = 'nazionali';
             modalitaNazionaliCorrente = 'prodotti-nazionali';
             squadraSelezionata = nomeNazionale;
             paginaCorrenteCatalogo = 1;
@@ -22499,19 +22536,21 @@ for (const cat in hierarchy) {
                 const cat = normalizzaTesto(p.categoria);
                 const ver = normalizzaTesto(p.versione);
                 const stag = normalizzaTesto(p.stagione);
+                const targ = normalizzaTesto(p.target || '');
 
                 let extraKeywords = "";
                 if (sq.includes("paris saint") || sq === "psg" || sq.includes("paris sg")) {
                     extraKeywords += " psg paris saint germain paris sg paris saint-germain";
                 }
-                if (cat.includes("bambino")) {
-                    extraKeywords = " kids kid kitbambino bambini bimbo bimbi";
-                } else if (cat.includes("allenamento") || cat.includes("training")) {
-                    extraKeywords = " allenamento training kitallenamento kittraining tracksuits tracksuit tuta tute";
+                if (cat.includes("bambino") || targ === "bambino") {
+                    extraKeywords += " kids kid kitbambino bambini bimbo bimbi bambino";
+                }
+                if (cat.includes("allenamento") || cat.includes("training")) {
+                    extraKeywords += " allenamento training kitallenamento kittraining";
                 } else if (cat.includes("tuta") || cat.includes("tute")) {
-                    extraKeywords = " tracksuits tracksuit tuta tute";
+                    extraKeywords += " tracksuits tracksuit tuta tute";
                 } else if (cat.includes("retro") || cat.includes("vintage")) {
-                    extraKeywords = " retro vintage storica";
+                    extraKeywords += " retro vintage storica";
                 }
 
                 return termini.every(termine => {
@@ -22519,6 +22558,7 @@ for (const cat in hierarchy) {
                            cat.includes(termine) ||
                            ver.includes(termine) ||
                            stag.includes(termine) ||
+                           targ.includes(termine) ||
                            extraKeywords.includes(termine);
                 });
             });
@@ -22873,11 +22913,10 @@ for (const cat in hierarchy) {
             const catNorm = typeof normalizzaCategoria === 'function' ? normalizzaCategoria(categoria) : categoria;
             const catLower = (catNorm || '').toLowerCase().trim();
             const tgtLower = (target || '').toLowerCase().trim();
-            const nomeLower = (nome || '').toLowerCase();
-            const isBambino = tgtLower === 'bambino' || catLower === 'kit bambino' || nomeLower.includes('bambino') || nomeLower.includes('kids') || nomeLower.includes('kid');
+            const isBambino = tgtLower === 'bambino' || tgtLower === 'kids' || tgtLower === 'kid' || catLower === 'kit bambino';
 
             // 1. Verificare il target: Se target = Bambino e il prodotto è un Kit → "Kit Bambino"
-            if (catLower === 'kit' || catLower === 'kit completi' || catLower === 'kit completo') {
+            if (catLower === 'kit' || catLower === 'kit completi' || catLower === 'kit completo' || catLower === 'kit bambino') {
                 if (isBambino) {
                     return 'Kit Bambino';
                 }
@@ -22887,16 +22926,20 @@ for (const cat in hierarchy) {
                 return 'Kit Club';
             }
 
-            // 2. Se target = Adulto (o Bambino) su altre categorie specifiche, mantenere la classificazione esistente
+            // 2. Se target = Adulto (o Bambino) su altre categorie specifiche, mantenere la classificazione assegnata dall'Admin
             if (catLower === 'player') return 'Player Version';
             if (catLower === 'fan') return 'Fan Version';
             if (catLower === 'retro') return 'Maglie Retro';
             if (catLower === 'kit allenamento' || catLower === 'kit training' || catLower === 'allenamento') return 'Kit Allenamento';
+            if (catLower === 'tuta mezza zip') return 'Tuta Mezza zip';
+            if (catLower === 'tute zip intera' || catLower === 'tuta zip intera') return 'Tute Zip intera';
             if (catLower === 'tuta' || catLower === 'tute') return 'Tuta';
             if (catLower === 'portiere') return 'Portiere';
             if (catLower === 'polo') return 'Polo';
             if (catLower === 'smanicati' || catLower === 'smanicato') return 'Smanicati';
             if (catLower === 'maniche lunghe' || catLower === 'manica lunga') return 'Maniche Lunghe';
+            if (catLower === 'antivento') return 'Antivento';
+            if (catLower === 'pantaloncini') return 'Pantaloncini';
 
             return catNorm || 'Kit Club';
         }
@@ -23030,6 +23073,12 @@ for (const cat in hierarchy) {
             if (nomeF.includes('allenamento') || nomeF.includes('training') || idF.includes('allenamento')) {
                 return ['Kit Allenamento'];
             }
+            if (nomeF.includes('mezza zip')) {
+                return ['Tuta Mezza zip'];
+            }
+            if (nomeF.includes('zip intera')) {
+                return ['Tute Zip intera'];
+            }
             if (nomeF.includes('tuta') || nomeF.includes('tute') || idF.includes('tuta')) {
                 return ['Tuta'];
             }
@@ -23037,13 +23086,19 @@ for (const cat in hierarchy) {
                 return ['Polo'];
             }
             if (nomeF.includes('smanicato') || nomeF.includes('smanicati') || idF.includes('smanicato')) {
-                return ['Smanicato'];
+                return ['Smanicati'];
             }
             if (nomeF.includes('maniche lunghe') || nomeF === 'manica lunga' || idF.includes('maniche_lunghe')) {
                 return ['Maniche Lunghe'];
             }
             if (nomeF.includes('portiere') || idF.includes('portiere')) {
                 return ['Portiere'];
+            }
+            if (nomeF.includes('antivento') || idF.includes('antivento')) {
+                return ['Antivento'];
+            }
+            if (nomeF.includes('pantaloncin') || idF.includes('pantaloncin')) {
+                return ['Pantaloncini'];
             }
             const match = catSettings.find(c => c.toLowerCase().trim() === nomeF);
             if (match) return [match];
@@ -23057,12 +23112,8 @@ for (const cat in hierarchy) {
             if (t === 'adulto' || t === 'adult') return 'Adulto';
 
             const cat = (p.categoria || '').trim().toLowerCase();
-            const fCat = (p.filtro_catalogo || '').trim().toLowerCase();
-            const ver = (p.versione || '').trim().toLowerCase();
-            const nome = (p.nome || '').trim().toLowerCase();
-            if (cat === 'kit bambino' || fCat === 'kit bambino' || 
-                ver.includes('bambino') || ver.includes('kids') || ver.includes('kid') ||
-                nome.includes('bambino') || nome.includes('kids')) {
+            const rawCat = (p._rawCategoria || '').trim().toLowerCase();
+            if (cat === 'kit bambino' || rawCat === 'kit bambino') {
                 return 'Bambino';
             }
             return 'Adulto';
@@ -23072,46 +23123,62 @@ for (const cat in hierarchy) {
             if (!p || !nomeCat) return false;
             const nc = nomeCat.toLowerCase().trim();
             const catP = (p.categoria || "").toLowerCase().trim();
-            const fCatP = (p.filtro_catalogo || "").toLowerCase().trim();
-            const catNorm = (typeof normalizzaCategoria === "function" ? normalizzaCategoria(p.categoria) : (p.categoria || "")).toLowerCase().trim();
+            const rawCatP = (p._rawCategoria || p.categoria || "").toLowerCase().trim();
+            const catNorm = (typeof normalizzaCategoria === "function" ? normalizzaCategoria(p._rawCategoria || p.categoria) : (p.categoria || "")).toLowerCase().trim();
 
             if (nc === "kit" || nc === "kit club" || nc === "kit completi") {
-                return catP === "kit" || fCatP === "kit" || catNorm === "kit" || catP === "kit bambino" || fCatP === "kit bambino";
+                return catP === "kit" || catNorm === "kit";
             }
-            if (nc === "player" || nc === "player version") {
-                return catP === "player" || fCatP === "player" || catNorm === "player";
+            if (nc === "player" || nc === "player version" || nc === "versione player") {
+                return catP === "player" || catNorm === "player";
             }
-            if (nc === "fan" || nc === "fan version") {
-                return catP === "fan" || fCatP === "fan" || catNorm === "fan";
+            if (nc === "fan" || nc === "fan version" || nc === "versione fan") {
+                return catP === "fan" || catNorm === "fan";
             }
-            if (nc === "retro" || nc === "maglie retro" || nc === "retrò") {
-                return catP === "retro" || fCatP === "retro" || catNorm === "retro";
+            if (nc === "retro" || nc === "maglie retro" || nc === "retrò" || nc === "versione retrò" || nc === "versione retro") {
+                return catP === "retro" || catNorm === "retro";
             }
             if (nc === "kit allenamento" || nc === "allenamento" || nc === "kit training" || nc === "training") {
                 return catP === "kit allenamento" || catP === "allenamento" || catP === "kit training" ||
-                       fCatP === "kit allenamento" || fCatP === "allenamento" || fCatP === "kit training" ||
                        catNorm === "kit allenamento";
             }
-            if (nc === "tuta" || nc === "tute") {
-                return catP === "tuta" || catP === "tute" || fCatP === "tuta" || fCatP === "tute" || catNorm === "tuta";
+            if (nc === "tuta mezza zip" || nc === "tute mezza zip") {
+                return catP === "tuta mezza zip" || rawCatP === "tuta mezza zip" || catNorm === "tuta mezza zip";
             }
-            if (nc === "polo") {
-                return catP === "polo" || fCatP === "polo" || catNorm === "polo";
+            if (nc === "tute zip intera" || nc === "tuta zip intera") {
+                return catP === "tute zip intera" || catP === "tuta zip intera" ||
+                       rawCatP === "tute zip intera" || rawCatP === "tuta zip intera" ||
+                       catNorm === "tute zip intera" || catNorm === "tuta zip intera";
+            }
+            if (nc === "tuta" || nc === "tute") {
+                return catP === "tuta" || catP === "tute" || rawCatP === "tuta" || rawCatP === "tute" || catNorm === "tuta";
+            }
+            if (nc === "polo" || nc === "versione polo") {
+                return catP === "polo" || catNorm === "polo";
             }
             if (nc === "smanicati" || nc === "smanicato") {
-                return catP === "smanicati" || catP === "smanicato" || fCatP === "smanicati" || fCatP === "smanicato" || catNorm === "smanicati" || catNorm === "smanicato";
+                return catP === "smanicati" || catP === "smanicato" || rawCatP === "smanicati" || rawCatP === "smanicato" || catNorm === "smanicati" || catNorm === "smanicato";
             }
             if (nc === "maniche lunghe" || nc === "manica lunga") {
-                return catP === "maniche lunghe" || catP === "manica lunga" || fCatP === "maniche lunghe" || fCatP === "manica lunga" || catNorm === "maniche lunghe";
+                return catP === "maniche lunghe" || catP === "manica lunga" || rawCatP === "maniche lunghe" || rawCatP === "manica lunga" || catNorm === "maniche lunghe";
             }
-            if (nc === "portiere" || nc === "goalkeeper" || nc === "gk") {
-                return catP === "portiere" || fCatP === "portiere" || catNorm === "portiere";
+            if (nc === "portiere" || nc === "kit portiere" || nc === "goalkeeper" || nc === "gk") {
+                return catP === "portiere" || catNorm === "portiere";
             }
-            if (nc === "kit bambino" || nc === "bambino") {
-                return (p.target && p.target.toLowerCase() === "bambino") || catP === "kit bambino" || fCatP === "kit bambino";
+            if (nc === "antivento") {
+                return catP === "antivento" || rawCatP === "antivento" || catNorm === "antivento";
+            }
+            if (nc === "pantaloncini") {
+                return catP === "pantaloncini" || rawCatP === "pantaloncini" || catNorm === "pantaloncini";
+            }
+            if (nc === "kit bambino") {
+                return (catP === "kit" || catNorm === "kit" || catP === "kit bambino" || rawCatP === "kit bambino") && ottieniTargetProdotto(p) === "Bambino";
+            }
+            if (nc === "bambino" || nc === "tutto bambino") {
+                return ottieniTargetProdotto(p) === "Bambino";
             }
 
-            return catP === nc || fCatP === nc || catNorm === nc;
+            return catP === nc || rawCatP === nc || catNorm === nc;
         }
 
         function prodottoAppartieneACategorieAssociate(p, categorieAssociate) {
@@ -23145,15 +23212,30 @@ for (const cat in hierarchy) {
                 return true;
             }
 
+            const targetProdotto = ottieniTargetProdotto(p);
+
+            // REGOLA AUTOMATICA UNICA: Tutti i prodotti con target Bambino devono comparire in "Tutto bambino"
+            const isFiltroTuttoBambino = cf === 'tutto bambino' || cf === 'bambino' || cfNorm === 'bambino' ||
+                                         (configFiltro && ((configFiltro.id || '').toLowerCase().trim() === 'fil_bambino' ||
+                                                           (configFiltro.nome || '').toLowerCase().trim() === 'tutto bambino' ||
+                                                           (configFiltro.nome || '').toLowerCase().trim() === 'kit bambino'));
+            if (isFiltroTuttoBambino) {
+                if (configFiltro && (configFiltro.stato === 'inattivo' || configFiltro.attivo === false)) {
+                    return false;
+                }
+                return targetProdotto === 'Bambino';
+            }
+
             if (configFiltro) {
                 // Se il filtro è disattivato dall'Admin, non deve mostrare prodotti
                 if (configFiltro.stato === 'inattivo' || configFiltro.attivo === false) {
                     return false;
                 }
 
-                const targetProdotto = ottieniTargetProdotto(p);
-
-                // Nuova matrice CATEGORIA + TARGET (categorieTarget: [{ categoria, target: ['Adulto', 'Bambino'] }])
+                // Matrice CATEGORIA + TARGET dell'Admin
+                // Allineamento totale con prodottoCorrispondeCategoriaAdmin del Pannello Admin:
+                // un prodotto assegnato alla categoria associata compare nel filtro indipendentemente dal target (Adulto o Bambino),
+                // a meno che l'amministratore non abbia esplicitamente salvato una restrizione di target (targetRestrictionExplicit === true).
                 if (Array.isArray(configFiltro.categorieTarget)) {
                     if (configFiltro.categorieTarget.length === 0) {
                         return false;
@@ -23161,67 +23243,50 @@ for (const cat in hierarchy) {
 
                     return configFiltro.categorieTarget.some(ct => {
                         if (!ct || !ct.categoria) return false;
-                        const arrTarget = Array.isArray(ct.target) ? ct.target : [];
-                        if (arrTarget.length === 0) return false;
-
                         const matchCat = prodottoAppartieneACategoria(p, ct.categoria);
                         if (!matchCat) return false;
 
-                        return arrTarget.some(t => (t || '').trim().toLowerCase() === targetProdotto.toLowerCase());
+                        if (configFiltro.targetRestrictionExplicit === true && Array.isArray(ct.target) && ct.target.length > 0) {
+                            return ct.target.some(t => (t || '').trim().toLowerCase() === targetProdotto.toLowerCase());
+                        }
+                        return true;
                     });
                 }
 
-                // Retrocompatibilità: categorie_associate legacy
+                // Categorie associate configurate dall'Admin
                 const categorieAssociate = getCategorieAssociateFiltroPubblico(configFiltro);
                 if (categorieAssociate && Array.isArray(categorieAssociate)) {
-                    const appartiene = prodottoAppartieneACategorieAssociate(p, categorieAssociate);
-                    if (!appartiene) return false;
-
-                    const isFiltroTutti = (configFiltro.nome || '').toLowerCase() === 'tutti' || (configFiltro.nome || '').toLowerCase() === 'tutto' || cfNorm === 'tutti';
-                    const isFiltroBambino = (configFiltro.nome || '').toLowerCase().includes('bambino') || cfNorm === 'bambino';
-                    const isProdBambino = targetProdotto === 'Bambino';
-
-                    if (isFiltroTutti) return true;
-                    if (isFiltroBambino) return isProdBambino;
-                    if (isProdBambino && !configFiltro.nome.toLowerCase().includes('portiere')) return false;
-
-                    return true;
+                    return prodottoAppartieneACategorieAssociate(p, categorieAssociate);
                 }
             }
 
-            // Se non esiste configurazione ma catFiltro è 'tutti'/'tutto'
-            if (cf === 'tutti' || cf === 'tutto' || cfNorm === 'tutti') {
-                return true;
+            // Se l'utente clicca sulla card Home "Tute" ("Tute" / "tuta") e l'Admin ha configurato filtri specifici per le tute (es. "Tuta Mezza zip", "Tuta Zip intera")
+            if ((cf === 'tute' || cf === 'tuta' || cf === 'categoria_tute' || cfNorm === 'tuta') && filtriConfigurati && filtriConfigurati.length > 0) {
+                const filtriTuteAttivi = filtriConfigurati.filter(f => {
+                    if (!f || f.stato === 'inattivo' || f.attivo === false) return false;
+                    const fn = (f.nome || '').toLowerCase().trim();
+                    return fn.includes('tuta') || fn.includes('tute');
+                });
+                if (filtriTuteAttivi.length > 0) {
+                    return filtriTuteAttivi.some(f => verificaProdottoCorrispondeCategoria(p, f.nome));
+                }
             }
 
-            // Se ci sono filtri salvati dall'Admin e il filtro cercato non esiste più, non mostra prodotti
+            // Se ci sono filtri salvati dall'Admin e il filtro cercato non esiste più, verifica se è una categoria tecnica valida
             if (filtriConfigurati && filtriConfigurati.length > 0) {
-                return false;
+                return prodottoAppartieneACategoria(p, catFiltro);
             }
 
-            // Fallback generico iniziale di resilienza prima del fetch
-            const targetProd = ottieniTargetProdotto(p);
-            if (cf === "kit bambino" || cf === "bambino" || cfNorm === "bambino") {
-                return targetProd === "Bambino";
-            }
-            if (targetProd === "Bambino" && cf !== "portiere") {
-                return false;
-            }
+            // Fallback generico iniziale di resilienza prima del fetch di /api/settings
             return prodottoAppartieneACategoria(p, catFiltro);
         }
 
         function verificaProdottoCorrispondeStagione(p, stagFiltro) {
             if (!stagFiltro || stagFiltro === "tutte") return true;
-            const sf = (stagFiltro || "").toString().trim().toLowerCase();
-            const ps = (p.stagione || "").toString().trim().toLowerCase();
+            const sf = (stagFiltro || "").toString().trim().replace(/\s+/g, " ").toLowerCase();
+            const ps = (p.stagione || "").toString().trim().replace(/\s+/g, " ").toLowerCase();
             if (!ps) return false;
-            if (ps === sf) return true;
-            const valFiltro = normalizzaValoreStagione(sf);
-            const valProd = normalizzaValoreStagione(ps);
-            if (valFiltro > 0 && valProd > 0 && Math.floor(valFiltro / 10000) === Math.floor(valProd / 10000)) {
-                return true;
-            }
-            return false;
+            return ps === sf;
         }
 
         function aggiornaIndiceProdottiPerSquadra() {
@@ -23268,7 +23333,7 @@ for (const cat in hierarchy) {
                         const catLower = (p.categoria || '').toLowerCase();
                         if (catLower === 'retro') {
                             retroProducts.push(p);
-                        } else if (catLower === 'tuta' || catLower === 'tute') {
+                        } else if (catLower === 'tuta' || catLower === 'tute' || catLower === 'tuta mezza zip' || catLower === 'tute zip intera' || catLower === 'tuta zip intera') {
                             tuteProducts.push(p);
                         }
                     }
@@ -23376,15 +23441,17 @@ for (const cat in hierarchy) {
             } else if (nsLower === 'categoria_tute') {
                 filtrati = (window._catalogIndicesCache && window._catalogIndicesCache.tuteProducts) ? window._catalogIndicesCache.tuteProducts : databaseProdotti.filter(p => {
                     const catLower = (p.categoria || '').toLowerCase();
-                    return catLower === 'tuta' || catLower === 'tute';
+                    return catLower === 'tuta' || catLower === 'tute' || catLower === 'tuta mezza zip' || catLower === 'tute zip intera' || catLower === 'tuta zip intera';
                 });
             } else if (nomeSquadra.startsWith('categoria-custom_')) {
                 const catName = nomeSquadra.replace('categoria-custom_', '');
-                let squadreDellaCategoria = publicTeams
-                    .filter(t => t.categoria && t.categoria.toLowerCase() === catName.toLowerCase())
-                    .map(t => t.name.toLowerCase());
+                const squadreDellaCategoria = new Set(
+                    publicTeams
+                        .filter(t => t.categoria && t.categoria.toLowerCase() === catName.toLowerCase())
+                        .map(t => normalizzaNomeSquadra(t.name))
+                );
                 
-                filtrati = databaseProdotti.filter(p => p.squadra && squadreDellaCategoria.includes(p.squadra.toLowerCase()));
+                filtrati = databaseProdotti.filter(p => p.squadra && squadreDellaCategoria.has(p._normalizedSquadra || normalizzaNomeSquadra(p.squadra)));
             } else if (nomeSquadra.startsWith('lega_')) {
                 const valoreLega = nomeSquadra.replace('lega_', '');
                 const mappaLegaASezione = {
@@ -23401,6 +23468,7 @@ for (const cat in hierarchy) {
                     'brasileiro-serie-a': 'Brasileiro Serie A',
                     'brasileirao': 'Brasileiro Serie A',
                     'brasileiro': 'Brasileiro Serie A',
+                    'japan-series': 'Japan Series',
                     'j-league': 'J-League',
                     'saudi-league': 'Saudi League',
                     'altri-club': 'Altri Club'
@@ -23408,35 +23476,30 @@ for (const cat in hierarchy) {
                 const sezioneTarget = mappaLegaASezione[valoreLega] || valoreLega;
                 
                 let squadreDellaLega;
-
-if (valoreLega === 'tutti') {
-    squadreDellaLega = publicTeams
-        .filter(t => t.categoria === 'Club')
-        .map(t => t.name.toLowerCase());
-} else {
-    squadreDellaLega = publicTeams
-        .filter(t =>
-            t.sezione &&
-            t.sezione.toLowerCase() === sezioneTarget.toLowerCase()
-        )
-        .map(t => t.name.toLowerCase());
-}
+                if (valoreLega === 'tutti') {
+                    squadreDellaLega = publicTeams
+                        .filter(t => t.categoria === 'Club')
+                        .map(t => normalizzaNomeSquadra(t.name));
+                } else {
+                    squadreDellaLega = publicTeams
+                        .filter(t =>
+                            t.sezione &&
+                            t.sezione.toLowerCase() === sezioneTarget.toLowerCase()
+                        )
+                        .map(t => normalizzaNomeSquadra(t.name));
+                }
                 
                 if (squadreDellaLega.length === 0) {
                     squadreDellaLega = databaseClub
                         .filter(item => item.lega === valoreLega)
-                        .map(item => item.nome.split(" - ")[0].toLowerCase());
+                        .map(item => normalizzaNomeSquadra(item.nome.split(" - ")[0]));
                 }
-                
-                filtrati = databaseProdotti.filter(p => p.squadra && squadreDellaLega.includes(p.squadra.toLowerCase()));
+                const setLega = new Set(squadreDellaLega);
+                filtrati = databaseProdotti.filter(p => p.squadra && setLega.has(p._normalizedSquadra || normalizzaNomeSquadra(p.squadra)));
             } else if (nomeSquadra.startsWith('continent_')) {
                 const valoreContinente = nomeSquadra.replace('continent_', '');
                 if (valoreContinente === 'tutte') {
-                    filtrati = databaseProdotti.filter(p => {
-                        const t = publicTeams.find(x => x.name.toLowerCase() === p.squadra.toLowerCase());
-                        if (t && t.categoria === 'Nazionali') return true;
-                        return databaseNazionali.some(item => item.nome.toLowerCase().startsWith(p.squadra.toLowerCase()) || p.squadra.toLowerCase().startsWith(item.nome.split(" - ")[0].toLowerCase()));
-                    });
+                    filtrati = databaseProdotti.filter(p => isNazionale(p.squadra));
                 } else {
                     const mappaContinenteASezione = {
                         'europa': 'Europa',
@@ -23444,22 +23507,16 @@ if (valoreLega === 'tutti') {
                         'nord-america': 'Nord America',
                         'asia': 'Asia',
                         'oceania': 'Oceania',
-                        'africa': 'Africa'
+                        'africa': 'Africa',
+                        'nazionali': 'Nazionali'
                     };
                     const sezioneTarget = mappaContinenteASezione[valoreContinente] || valoreContinente;
-                    filtrati = databaseProdotti.filter(p => {
-                        const t = publicTeams.find(x => x.name.toLowerCase() === p.squadra.toLowerCase());
-                        if (t && t.categoria === 'Nazionali') {
-                            const tSez = (t.sezione || '').toLowerCase();
-                            if (tSez !== 'nazionali' && tSez !== '') {
-                                return tSez === sezioneTarget.toLowerCase();
-                            }
-                        }
-                        return databaseNazionali.some(item => {
-                            const matchSquadra = item.nome.toLowerCase().startsWith(p.squadra.toLowerCase()) || p.squadra.toLowerCase().startsWith(item.nome.split(" - ")[0].toLowerCase());
-                            return matchSquadra && item.confederazione === valoreContinente;
-                        });
-                    });
+                    const setContinent = new Set(
+                        publicTeams
+                            .filter(t => t.categoria === 'Nazionali' && (t.sezione || '').toLowerCase() === sezioneTarget.toLowerCase())
+                            .map(t => normalizzaNomeSquadra(t.name))
+                    );
+                    filtrati = databaseProdotti.filter(p => p.squadra && setContinent.has(p._normalizedSquadra || normalizzaNomeSquadra(p.squadra)));
                 }
             } else {
                 const normTarget = normalizzaNomeSquadra(nomeSquadra);
@@ -23505,7 +23562,9 @@ if (valoreLega === 'tutti') {
             if (selNaz) selNaz.value = 'novita';
             
             const isClubSquad = isClub(nomeSquadra);
+            window.ambitoCatalogoCorrente = isClubSquad ? 'club' : 'nazionali';
             if (isClubSquad) {
+                modalitaClubCorrente = 'prodotti-club';
                 mostraSezioneCompleta('club');
                 const vistaGriglia = document.getElementById('vista-griglia-club');
                 const vistaProdotti = document.getElementById('vista-prodotti-club');
@@ -23693,7 +23752,7 @@ function renderizzaProdottiSquadraConFiltri() {
 
             // 2. Fetch products received for this selection
             let prodotti = [];
-            if (squadraSelezionata === 'tutti_prodotti' || window.ambitoCatalogoCorrente === 'tutti') {
+            if (squadraSelezionata === 'tutti_prodotti') {
                 prodotti = databaseProdotti.filter(p => isProdottoValidoPubblico(p) && !((p.categoria || '').toLowerCase().includes('accessori')));
             } else if (!isNazSquad && (isClubSquad || squadraSelezionata === 'tutti_club' || modalitaClubCorrente === 'tutti-gli-articoli')) {
                 prodotti = generaProdottiSquadra(squadraSelezionata).filter(p => isProdottoValidoPubblico(p) && isClub(p.squadra) && !((p.categoria || '').toLowerCase().includes('accessori')));
@@ -23735,7 +23794,7 @@ function renderizzaProdottiSquadraConFiltri() {
             };
             const catLabel = mappaNomiCategorieDisplay[(filtroCategoriaCorrente || 'tutti').toLowerCase()] || filtroCategoriaCorrente;
 
-            if (window.ambitoCatalogoCorrente === 'tutti' || squadraSelezionata === 'tutti_prodotti') {
+            if (squadraSelezionata === 'tutti_prodotti') {
                 const titClub = document.getElementById('titolo-dinamico-club');
                 if (titClub) {
                     titClub.innerText = (filtroCategoriaCorrente && filtroCategoriaCorrente !== 'tutti')
@@ -23806,9 +23865,9 @@ function renderizzaProdottiSquadraConFiltri() {
                             const ordinePreferito = [
                                 "Premier League", "Serie A", "La Liga", "Bundesliga", "Ligue 1",
                                 "USA MLS", "Brasileirão Série A", "Brasileiro Serie A", "Saudi League", "Liga MX",
-                                "Altri Club"
+                                "Japan Series", "J-League", "Altri Club"
                             ];
-                            const legheArr = Array.from(legheSet).filter(l => !l.toLowerCase().includes('japan') && !l.toLowerCase().includes('j-league')).sort((a, b) => {
+                            const legheArr = Array.from(legheSet).sort((a, b) => {
                                 const ia = ordinePreferito.indexOf(a);
                                 const ib = ordinePreferito.indexOf(b);
                                 if (ia !== -1 && ib !== -1) return ia - ib;
@@ -23921,11 +23980,10 @@ function renderizzaProdottiSquadraConFiltri() {
                             const catSet = new Set();
                             nazDisponibili.forEach(n => {
                                 let s = n.sezione || 'Altre Nazioni';
-                                if (s === 'Nazionali') s = 'Europa';
                                 catSet.add(s);
                             });
 
-                            const ordinePreferito = ["Europa", "Sud America", "Nord America", "Africa", "Asia", "Oceania", "Altre Nazioni"];
+                            const ordinePreferito = ["Europa", "Sud America", "Nord America", "Africa", "Asia", "Oceania", "Nazionali", "Altre Nazioni"];
                             const catArr = Array.from(catSet).sort((a, b) => {
                                 const ia = ordinePreferito.indexOf(a);
                                 const ib = ordinePreferito.indexOf(b);
@@ -24370,6 +24428,16 @@ function renderizzaProdottiSquadraConFiltri() {
                 const data = await res.json();
                 if (data && data.success && data.settings) {
                     window.appSettings = data.settings;
+                    if (Array.isArray(databaseProdotti) && databaseProdotti.length > 0) {
+                        databaseProdotti.forEach(p => {
+                            if (p) {
+                                p.categoria = normalizzaCategoria(p._rawCategoria || p.categoria);
+                            }
+                        });
+                        if (typeof aggiornaIndiceProdottiPerSquadra === 'function') {
+                            aggiornaIndiceProdottiPerSquadra();
+                        }
+                    }
                 }
             } catch (e) {
                 console.warn("⚠️ Impossibile caricare filtri catalogo da /api/settings (uso fallback locale):", e);
@@ -24378,6 +24446,9 @@ function renderizzaProdottiSquadraConFiltri() {
             if (typeof renderPatchOptions === 'function') {
                 renderPatchOptions();
             }
+            if (Array.isArray(databaseProdotti) && databaseProdotti.length > 0 && typeof reRenderizzaSezioneAttiva === 'function') {
+                reRenderizzaSezioneAttiva();
+            }
         }
         window.caricaSettingsEFiltriPubblici = caricaSettingsEFiltriPubblici;
 
@@ -24385,16 +24456,20 @@ function renderizzaProdottiSquadraConFiltri() {
             const lower = (nome || '').toLowerCase().trim();
             if (lower === 'tutti' || lower === 'tutto' || lower === 'fil_tutti') return 'tutti';
             if (lower === 'kit' || lower === 'kit club' || lower === 'kit completi' || lower === 'kit completo' || lower === 'fil_kit') return 'kit';
-            if (lower === 'fan' || lower === 'fan version' || lower === 'versione fan') return 'fan';
-            if (lower === 'player' || lower === 'player version' || lower === 'versione player') return 'player';
+            if (lower === 'fan' || lower === 'fan version' || lower === 'versione fan' || lower === 'fil_fan') return 'fan';
+            if (lower === 'player' || lower === 'player version' || lower === 'versione player' || lower === 'fil_player') return 'player';
             if (lower === 'retro' || lower === 'retrò' || lower === 'maglie retro' || lower === 'maglia retro' || lower === 'versione retro' || lower === 'versione retrò' || lower === 'fil_retro') return 'retro';
             if (lower === 'kit allenamento' || lower === 'allenamento' || lower === 'kit training' || lower === 'training' || lower === 'fil_allenamento') return 'kit allenamento';
+            if (lower === 'tuta mezza zip' || lower === 'tute mezza zip' || lower === 'mezza zip' || lower === 'fil_tuta_mezza_zip') return 'tuta mezza zip';
+            if (lower === 'tute zip intera' || lower === 'tuta zip intera' || lower === 'zip intera' || lower === 'fil_tute_zip_intera') return 'tute zip intera';
             if (lower === 'tuta' || lower === 'tute' || lower === 'tuta completa' || lower === 'fil_tute') return 'tuta';
-            if (lower === 'polo') return 'polo';
+            if (lower === 'polo' || lower === 'versione polo' || lower === 'fil_polo') return 'polo';
             if (lower === 'smanicati' || lower === 'smanicato' || lower === 'fil_smanicati') return 'smanicati';
-            if (lower === 'maniche lunghe' || lower === 'manica lunga') return 'maniche lunghe';
+            if (lower === 'maniche lunghe' || lower === 'manica lunga' || lower === 'fil_maniche_lunghe') return 'maniche lunghe';
             if (lower === 'kit bambino' || lower === 'bambino' || lower === 'kids' || lower === 'kid' || lower === 'tutto bambino' || lower === 'fil_bambino') return 'bambino';
-            if (lower === 'portiere' || lower === 'goalkeeper' || lower === 'gk' || lower === 'keeper') return 'portiere';
+            if (lower === 'portiere' || lower === 'kit portiere' || lower === 'goalkeeper' || lower === 'gk' || lower === 'keeper' || lower === 'fil_portiere') return 'portiere';
+            if (lower === 'antivento' || lower === 'fil_antivento') return 'antivento';
+            if (lower === 'pantaloncini' || lower === 'fil_pantaloncini') return 'pantaloncini';
             return lower;
         }
 
@@ -24425,8 +24500,12 @@ function renderizzaProdottiSquadraConFiltri() {
                 return fn === cur || fNorm === curNorm || (f.id && f.id.toLowerCase() === cur);
             });
 
+            const curLower = (filtroCategoriaCorrente || '').toLowerCase().trim();
+            const isUmbrellaTute = (curLower === 'tute' || curLower === 'tuta' || curLower === 'categoria_tute');
             if (!matchFiltroCorrente) {
-                filtroCategoriaCorrente = ottieniFiltroDefaultCatalogo();
+                if (!isUmbrellaTute) {
+                    filtroCategoriaCorrente = ottieniFiltroDefaultCatalogo();
+                }
             } else if (matchFiltroCorrente.nome) {
                 filtroCategoriaCorrente = matchFiltroCorrente.nome;
             }
@@ -24520,6 +24599,7 @@ function renderizzaProdottiSquadraConFiltri() {
                 'brasileiro-serie-a': 'Brasileiro Serie A',
                 'brasileirao': 'Brasileiro Serie A',
                 'brasileiro': 'Brasileiro Serie A',
+                'japan-series': 'Japan Series',
                 'j-league': 'J-League',
                 'saudi-league': 'Saudi League',
                 'altri-club': 'Altri Club'
@@ -24827,7 +24907,7 @@ function renderizzaProdottiSquadraConFiltri() {
             const immagineDaUsare = img ? img : fallbackImg;
             const listaCatalogo = typeof databaseProdotti !== 'undefined' && Array.isArray(databaseProdotti) ? databaseProdotti : [];
             const prodObj = (idProdotto || legacyIdProdotto)
-                ? listaCatalogo.find(item => (idProdotto && String(item.id) === String(idProdotto)) || (legacyIdProdotto && String(item.legacy_id) === String(legacyIdProdotto))) || null
+                ? trovaProdottoInCatalogo(idProdotto, legacyIdProdotto, listaCatalogo)
                 : null;
             const immagineCard = (prodObj && prodObj.immagine_thumbnail) ? prodObj.immagine_thumbnail : immagineDaUsare;
             const galleryCount = prodObj && Array.isArray(prodObj.immagini) && prodObj.immagini.length > 1 ? prodObj.immagini.length : 1;
@@ -25240,7 +25320,7 @@ function renderizzaProdottiSquadraConFiltri() {
             ];
             const prodottiTrovati = [];
             ids.forEach(id => {
-                const prod = catalogo.find(p => String(p.id) === id || String(p.legacy_id) === id);
+                const prod = trovaProdottoInCatalogo(id, id, catalogo);
                 if (prod) {
                     prodottiTrovati.push(prod);
                 }
@@ -26074,7 +26154,8 @@ function renderizzaProdottiSquadraConFiltri() {
             if (item.prezzo_originale !== undefined && item.prezzo_originale !== null && Number(item.prezzo_originale) > 0) {
                 prezzoDiPartenza = Number(item.prezzo_originale);
             } else if (typeof databaseProdotti !== 'undefined' && Array.isArray(databaseProdotti)) {
-                const prod = databaseProdotti.find(p => (item.id && String(p.id) === String(item.id)) || (item.legacy_id && String(p.legacy_id) === String(item.legacy_id)) || (p.versione && item.squadra && p.versione.toLowerCase() === item.squadra.toLowerCase()));
+                const prod = trovaProdottoInCatalogo(item.id, item.legacy_id, databaseProdotti) ||
+                             databaseProdotti.find(p => p.versione && item.squadra && p.versione.toLowerCase() === item.squadra.toLowerCase());
                 if (prod && prod.prezzo) {
                     prezzoDiPartenza = Number(prod.prezzo);
                 }
@@ -26984,7 +27065,7 @@ function renderizzaProdottiSquadraConFiltri() {
             if (activeFornitura) {
                 let effCat = categoriaProdotto;
                 if (!effCat && (idProdotto || legacyIdProdotto)) {
-                    const pFound = databaseProdotti.find(p => (idProdotto && String(p.id) === String(idProdotto)) || (legacyIdProdotto && String(p.legacy_id) === String(legacyIdProdotto)));
+                    const pFound = trovaProdottoInCatalogo(idProdotto, legacyIdProdotto, databaseProdotti);
                     if (pFound) effCat = pFound.categoria;
                 }
                 const authCats = activeFornitura.categorie_autorizzate;
@@ -27005,7 +27086,7 @@ function renderizzaProdottiSquadraConFiltri() {
             prezzoOriginaleCatalogoInConfigurazione = Number(prezzo) || 23.99;
             let prodottoModale = null;
             if (typeof databaseProdotti !== 'undefined' && Array.isArray(databaseProdotti)) {
-                prodottoModale = databaseProdotti.find(p => (idProdotto && String(p.id) === String(idProdotto)) || (legacyIdProdotto && String(p.legacy_id) === String(legacyIdProdotto))) || null;
+                prodottoModale = trovaProdottoInCatalogo(idProdotto, legacyIdProdotto, databaseProdotti);
                 if (prodottoModale && prodottoModale.prezzo) {
                     prezzoOriginaleCatalogoInConfigurazione = Number(prodottoModale.prezzo);
                 }
@@ -27331,7 +27412,7 @@ function renderizzaProdottiSquadraConFiltri() {
             if (activeFornitura) {
                 let effCat = categoriaInConfigurazione || '';
                 if (!effCat && (idInConfigurazione || legacyIdInConfigurazione)) {
-                    const pFound = databaseProdotti.find(p => (idInConfigurazione && String(p.id) === String(idInConfigurazione)) || (legacyIdInConfigurazione && String(p.legacy_id) === String(legacyIdInConfigurazione)));
+                    const pFound = trovaProdottoInCatalogo(idInConfigurazione, legacyIdInConfigurazione, databaseProdotti);
                     if (pFound) effCat = pFound.categoria;
                 }
                 const authCats = activeFornitura.categorie_autorizzate;
@@ -27666,7 +27747,7 @@ function renderizzaProdottiSquadraConFiltri() {
             if (item.ha_prezzo_concordato && item.prezzo_concordato !== undefined) {
                 basePrice = Number(item.prezzo_concordato);
             } else if (typeof databaseProdotti !== 'undefined' && Array.isArray(databaseProdotti)) {
-                const prod = databaseProdotti.find(p => (item.id && String(p.id) === String(item.id)) || (item.legacy_id && String(p.legacy_id) === String(item.legacy_id)));
+                const prod = trovaProdottoInCatalogo(item.id, item.legacy_id, databaseProdotti);
                 if (prod) {
                     basePrice = prod.prezzo || 23.99;
                     target = prod.target || "";
@@ -28432,7 +28513,7 @@ function renderizzaProdottiSquadraConFiltri() {
                     const it = carrello[i];
                     let cCat = it.categoria;
                     if (!cCat && (it.id || it.legacy_id)) {
-                        const pFound = databaseProdotti.find(p => (it.id && String(p.id) === String(it.id)) || (it.legacy_id && String(p.legacy_id) === String(it.legacy_id)));
+                        const pFound = trovaProdottoInCatalogo(it.id, it.legacy_id, databaseProdotti);
                         if (pFound) cCat = pFound.categoria;
                     }
                     if (!isCategoriaAutorizzataTorneo(cCat, authCats)) {
@@ -29177,7 +29258,8 @@ function renderizzaProdottiSquadraConFiltri() {
                         
                         let itemImg = 'placeholder-maglia.jpg';
                         if (Array.isArray(databaseProdotti)) {
-                            const prodMatch = databaseProdotti.find(p => p.id === it.product_id || p.legacy_id === it.product_id || (p.nome && it.nome && p.nome.toLowerCase() === it.nome.toLowerCase()));
+                            const prodMatch = trovaProdottoInCatalogo(it.product_id, it.product_id, databaseProdotti) ||
+                                              databaseProdotti.find(p => p.nome && it.nome && p.nome.toLowerCase() === it.nome.toLowerCase());
                             if (prodMatch && prodMatch.immagine) itemImg = prodMatch.immagine;
                         }
 
